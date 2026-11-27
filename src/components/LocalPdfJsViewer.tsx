@@ -151,17 +151,17 @@ export function LocalPdfJsViewer({ file }: LocalPdfJsViewerProps) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-wrap items-center gap-2 border-b border-neutral-800 bg-neutral-950 p-3">
+      <div className="flex flex-wrap items-center gap-2 border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-950 p-3">
         <button
           type="button"
           onClick={() => setPageNumber((current) => Math.max(1, current - 1))}
           disabled={!pdf || pageNumber <= 1}
           aria-label="Previous PDF page"
-          className="rounded-lg border border-neutral-700 p-2 text-neutral-300 hover:bg-neutral-800 disabled:opacity-40"
+          className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-2 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-40"
         >
           <ChevronLeft className="h-4 w-4" />
         </button>
-        <span className="text-xs text-neutral-300" aria-live="polite">
+        <span className="text-xs text-neutral-700 dark:text-neutral-300" aria-live="polite">
           Page {pdf ? pageNumber : "-"} of {pdf?.numPages ?? "-"}
         </span>
         <button
@@ -171,7 +171,7 @@ export function LocalPdfJsViewer({ file }: LocalPdfJsViewerProps) {
           }
           disabled={!pdf || pageNumber >= pdf.numPages}
           aria-label="Next PDF page"
-          className="rounded-lg border border-neutral-700 p-2 text-neutral-300 hover:bg-neutral-800 disabled:opacity-40"
+          className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-2 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-40"
         >
           <ChevronRight className="h-4 w-4" />
         </button>
@@ -180,11 +180,11 @@ export function LocalPdfJsViewer({ file }: LocalPdfJsViewerProps) {
           onClick={() => setZoom((current) => Math.max(0.5, Number((current - 0.25).toFixed(2))))}
           disabled={!pdf || zoom <= 0.5}
           aria-label="Zoom out"
-          className="rounded-lg border border-neutral-700 p-2 text-neutral-300 hover:bg-neutral-800 disabled:opacity-40"
+          className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-2 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-40"
         >
           <ZoomOut className="h-4 w-4" />
         </button>
-        <span className="min-w-10 text-center text-xs text-neutral-400">
+        <span className="min-w-10 text-center text-xs text-neutral-600 dark:text-neutral-400">
           {Math.round(zoom * 100)}%
         </span>
         <button
@@ -192,7 +192,7 @@ export function LocalPdfJsViewer({ file }: LocalPdfJsViewerProps) {
           onClick={() => setZoom((current) => Math.min(2.5, Number((current + 0.25).toFixed(2))))}
           disabled={!pdf || zoom >= 2.5}
           aria-label="Zoom in"
-          className="rounded-lg border border-neutral-700 p-2 text-neutral-300 hover:bg-neutral-800 disabled:opacity-40"
+          className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-2 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-40"
         >
           <ZoomIn className="h-4 w-4" />
         </button>
@@ -201,7 +201,7 @@ export function LocalPdfJsViewer({ file }: LocalPdfJsViewerProps) {
           onClick={() => setRotation((current) => (current + 90) % 360)}
           disabled={!pdf}
           aria-label="Rotate PDF page"
-          className="rounded-lg border border-neutral-700 p-2 text-neutral-300 hover:bg-neutral-800 disabled:opacity-40"
+          className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-2 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-40"
         >
           <RotateCw className="h-4 w-4" />
         </button>
@@ -221,19 +221,19 @@ export function LocalPdfJsViewer({ file }: LocalPdfJsViewerProps) {
             onChange={(event) => setQuery(event.target.value)}
             maxLength={200}
             placeholder="Search PDF text"
-            className="min-w-0 flex-1 rounded-lg border border-neutral-700 bg-neutral-900 px-2.5 py-2 text-xs text-neutral-100 placeholder:text-neutral-500"
+            className="min-w-0 flex-1 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2.5 py-2 text-xs text-neutral-800 dark:text-neutral-100 placeholder:text-neutral-400 dark:placeholder:text-neutral-500"
           />
           <button
             type="submit"
             disabled={!pdf || isSearching}
             aria-label="Search PDF"
-            className="rounded-lg border border-neutral-700 p-2 text-neutral-300 hover:bg-neutral-800 disabled:opacity-40"
+            className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-2 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-40"
           >
             <Search className="h-4 w-4" />
           </button>
         </form>
         {matches.length > 0 && (
-          <div className="flex items-center gap-1 text-[11px] text-neutral-400" aria-live="polite">
+          <div className="flex items-center gap-1 text-[11px] text-neutral-600 dark:text-neutral-400" aria-live="polite">
             <span>
               {activeMatch + 1}/{matches.length} pages ·{" "}
               {matches.reduce((total, match) => total + match.count, 0)} matches
@@ -242,7 +242,7 @@ export function LocalPdfJsViewer({ file }: LocalPdfJsViewerProps) {
               type="button"
               onClick={() => goToMatch(activeMatch - 1)}
               aria-label="Previous search result"
-              className="rounded p-1 hover:bg-neutral-800"
+              className="rounded p-1 hover:bg-neutral-200 dark:hover:bg-neutral-800"
             >
               <ChevronLeft className="h-3.5 w-3.5" />
             </button>
@@ -250,7 +250,7 @@ export function LocalPdfJsViewer({ file }: LocalPdfJsViewerProps) {
               type="button"
               onClick={() => goToMatch(activeMatch + 1)}
               aria-label="Next search result"
-              className="rounded p-1 hover:bg-neutral-800"
+              className="rounded p-1 hover:bg-neutral-200 dark:hover:bg-neutral-800"
             >
               <ChevronRight className="h-3.5 w-3.5" />
             </button>
@@ -258,17 +258,17 @@ export function LocalPdfJsViewer({ file }: LocalPdfJsViewerProps) {
         )}
       </div>
       {renderError && (
-        <p role="status" className="border-b border-neutral-800 px-3 py-2 text-xs text-neutral-300">
+        <p role="status" className="border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-950 px-3 py-2 text-xs text-neutral-700 dark:text-neutral-300">
           {renderError}
         </p>
       )}
-      <div className="grid min-h-[400px] flex-1 place-items-start justify-center overflow-auto bg-neutral-800 p-4">
+      <div className="grid min-h-[400px] flex-1 place-items-start justify-center overflow-auto bg-slate-200/80 dark:bg-neutral-800 p-4">
         {error ? (
-          <p role="alert" className="text-sm text-neutral-200">
+          <p role="alert" className="text-sm text-neutral-800 dark:text-neutral-200">
             {error}
           </p>
         ) : !pdf ? (
-          <p className="text-sm text-neutral-300">Loading PDF.js preview…</p>
+          <p className="text-sm text-neutral-600 dark:text-neutral-300">Loading PDF.js preview…</p>
         ) : (
           <canvas
             ref={setCanvas}

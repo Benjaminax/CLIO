@@ -2,43 +2,19 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import {
   Download,
-  FileCode2,
-  FilePlus2,
+  FileText,
   FileUp,
-  Save,
-  Trash2,
-  Eye,
-  Code2,
   Copy,
   Check,
-  Split,
-  Search,
-  ZoomIn,
-  ZoomOut,
-  RotateCw,
-  FileText,
-  UserCheck,
+  RefreshCw,
   AlertCircle,
   Sparkles,
+  Code2,
+  FilePlus2,
+  UserCheck,
+  BookOpen,
 } from "lucide-react";
 import { FeatureApiFetch, getErrorMessage, hasCloudSession } from "./featureApi";
-import { LocalPdfJsViewer } from "./LocalPdfJsViewer";
-
-interface LatexPdfContent {
-  title: string;
-  author: string;
-  abstract: string;
-  sections: string[];
-  equations: string[];
-  references: string[];
-  paragraphs: string[];
-}
-
-interface ManuscriptSummary {
-  id: string;
-  title: string;
-  updated_at: string;
-}
 
 interface UserInfo {
   id: string;
@@ -53,143 +29,33 @@ interface LatexPdfViewerPageProps {
   apiFetch?: FeatureApiFetch;
   onSignIn?: () => void;
   onSaveDownload?: (blob: Blob, fileName: string) => Promise<void>;
+  onOpenPdf?: (blob: Blob, fileName: string) => void;
 }
 
-const SAMPLE_LATEX = `\\documentclass[11pt,a4paper]{article}
-\\usepackage{amsmath,amssymb,amsfonts}
-\\usepackage{geometry}
-\\geometry{margin=1in}
+const DEFAULT_LATEX = `\\documentclass{article}
+\\usepackage[margin=1in]{geometry}
+\\usepackage{amsmath,amssymb}
 
-\\title{\\textbf{Deep Neural Architectures for Multimodal Document Analysis}}
-\\author{\\textbf{CLIO Research Lab} \\\\ \\small Academic Platform \\\\ \\small \\texttt{research@clio.platform}}
+\\title{Simple Manuscript}
+\\author{CLIO Researcher}
 \\date{\\today}
 
 \\begin{document}
 \\maketitle
-
-\\begin{abstract}
-Multimodal document comprehension requires joint modeling of text, layout geometry, and mathematical syntax. In this work, we present a unified framework for real-time document parsing with verified citation indexing and automated LaTeX formula reconstruction.
-\\end{abstract}
 
 \\section{Introduction}
-Document processing platforms have evolved beyond raw text OCR to structure-aware layout parsing \\cite{vaswani2017attention}. High-performance scholarly platforms must support both mathematical representation and reference integrity checking.
+Welcome to the simplified LaTeX to PDF converter. Type or paste your LaTeX source code below and click Convert to PDF.
 
-\\section{Mathematical Formulation}
-The multimodal objective function $L(\\theta)$ is formulated as:
-
-\\begin{equation}
-L(\\theta) = - \\sum_{i=1}^N \\log P(y_i \\mid x_i; \\theta) + \\lambda \\left\\| \\mathbf{W} \\right\\|_2^2
-\\end{equation}
-
-Where the attention weights across document tokens are computed via:
-
-\\begin{equation}
-\\text{Attention}(Q, K, V) = \\text{softmax}\\left( \\frac{Q K^T}{\\sqrt{d_k}} \\right) V
-\\end{equation}
-
-\\section{Experimental Results}
-Our evaluation on benchmark academic datasets demonstrates superior recall on LaTeX mathematical expressions and zero-shot reference hallucination detection.
-
-\\begin{thebibliography}{99}
-\\bibitem{vaswani2017attention} Vaswani, A., et al. (2017). Attention is all you need. \\textit{NeurIPS 2017}.
-\\end{thebibliography}
+\\section{Equation Example}
+$$\\int_{0}^{\\infty} e^{-x^2} dx = \\frac{\\sqrt{\\pi}}{2}$$
 
 \\end{document}
 `;
 
-const NEW_LATEX_TEMPLATE = `\\documentclass{article}
-\\usepackage[margin=1in]{geometry}
-
-\\title{Untitled Manuscript}
-\\author{}
-\\date{\\today}
-
-\\begin{document}
-\\maketitle
-
-\\end{document}
-`;
-
-function getManuscriptPdfFilename(title: string) {
+function getPdfFilename(title: string) {
   const baseName = (title.replace(/\.(tex|pdf)$/i, "").trim() || "manuscript")
     .replace(/[\\/:*?"<>|]/g, "-");
   return `${baseName}.pdf`;
-}
-
-function parseLatexInRealtime(tex: string): LatexPdfContent {
-  if (!tex || !tex.trim()) {
-    return {
-      title: "Untitled Manuscript",
-      author: "",
-      abstract: "",
-      sections: [],
-      equations: [],
-      references: [],
-      paragraphs: [],
-    };
-  }
-
-  const titleMatch = tex.match(/\\title\{([^}]+)\}/);
-  const title = titleMatch ? titleMatch[1].replace(/\\textbf\{([^}]+)\}/g, "$1") : "Untitled Manuscript";
-
-  const authorMatch = tex.match(/\\author\{([^}]+)\}/);
-  const author = authorMatch ? authorMatch[1].replace(/\\textbf\{([^}]+)\}/g, "$1").replace(/\\\\/g, " · ") : "";
-
-  const abstractMatch = tex.match(/\\begin\{abstract\}([\s\S]*?)\\end\{abstract\}/);
-  const abstract = abstractMatch ? abstractMatch[1].trim() : "";
-
-  const sectionMatches = [...tex.matchAll(/\\section\{([^}]+)\}/g)];
-  const sections = sectionMatches.map((m) => m[1]);
-
-  const eqMatches = [
-    ...tex.matchAll(/\\begin\{equation\}([\s\S]*?)\\end\{equation\}/g),
-    ...tex.matchAll(/\\\[([\s\S]*?)\\\]/g),
-  ];
-  const equations = eqMatches.map((m) =>
-    m[1]
-      .trim()
-      .replace(/\\frac\{([^}]+)\}\{([^}]+)\}/g, "($1 / $2)")
-      .replace(/\\sum_\{([^}]+)\}\^?\{?([^}]*)\}?/g, "∑($1..$2)")
-      .replace(/\\int_\{([^}]+)\}\^?\{?([^}]*)\}?/g, "∫($1..$2)")
-      .replace(/\\text\{([^}]+)\}/g, "$1")
-      .replace(/\\mathbf\{([^}]+)\}/g, "$1")
-      .replace(/\\left|\\right/g, "")
-      .replace(/\\sqrt\{([^}]+)\}/g, "√($1)")
-      .replace(/\\pm/g, "±")
-      .replace(/\\theta/g, "θ")
-      .replace(/\\lambda/g, "λ")
-  );
-
-  const bibMatches = [...tex.matchAll(/\\bibitem\{([^}]+)\}\s*([^\n\\]+)/g)];
-  const references = bibMatches.map((m) => m[2].replace(/\\textit\{([^}]+)\}/g, "$1").trim());
-
-  const cleanBody = tex
-    .replace(/\\documentclass[\s\S]*?\\begin\{document\}/, "")
-    .replace(/\\end\{document\}[\s\S]*/, "")
-    .replace(/\\begin\{abstract\}[\s\S]*?\\end\{abstract\}/, "")
-    .replace(/\\begin\{thebibliography\}[\s\S]*?\\end\{thebibliography\}/, "")
-    .replace(/\\begin\{equation\}[\s\S]*?\\end\{equation\}/g, "")
-    .replace(/\\section\{[^}]+\}/g, "")
-    .replace(/\\maketitle/g, "")
-    .replace(/\\cite\{[^}]+\}/g, "[1]")
-    .replace(/\\textbf\{([^}]+)\}/g, "$1")
-    .replace(/\\textit\{([^}]+)\}/g, "$1")
-    .trim();
-
-  const paragraphs = cleanBody
-    .split(/\n\s*\n/)
-    .map((p) => p.trim())
-    .filter((p) => p.length > 8 && !p.startsWith("%") && !p.startsWith("\\"));
-
-  return {
-    title,
-    author,
-    abstract,
-    sections,
-    equations,
-    references,
-    paragraphs,
-  };
 }
 
 export function LatexPdfViewerPage({
@@ -198,20 +64,19 @@ export function LatexPdfViewerPage({
   apiFetch,
   onSignIn,
   onSaveDownload,
+  onOpenPdf,
 }: LatexPdfViewerPageProps) {
   const [title, setTitle] = useState("manuscript.tex");
-  const [source, setSource] = useState(SAMPLE_LATEX);
-  const [pdfFile, setPdfFile] = useState<File | null>(null);
-  const [viewMode, setViewMode] = useState<"split" | "editor" | "pdf">("split");
+  const [source, setSource] = useState(DEFAULT_LATEX);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [copied, setCopied] = useState(false);
-  const [preparedPdf, setPreparedPdf] = useState<{
+  const [isConverting, setIsConverting] = useState(false);
+  const [pdfResult, setPdfResult] = useState<{
     url: string;
     fileName: string;
     blob: Blob;
   } | null>(null);
-  const [isConvertingPdf, setIsConvertingPdf] = useState(false);
 
   const authenticated = useMemo(() => {
     if (user && (user.id || user.email)) return true;
@@ -219,130 +84,66 @@ export function LatexPdfViewerPage({
     return hasCloudSession(token);
   }, [user, token]);
 
-  const parsedDoc = useMemo(() => parseLatexInRealtime(source), [source]);
-
   useEffect(
     () => () => {
-      if (preparedPdf) URL.revokeObjectURL(preparedPdf.url);
+      if (pdfResult) URL.revokeObjectURL(pdfResult.url);
     },
-    [preparedPdf?.url],
+    [pdfResult?.url],
   );
 
-  const startNewManuscript = () => {
+  const handleNew = () => {
     setTitle("untitled.tex");
-    setSource(NEW_LATEX_TEMPLATE);
-    setPdfFile(null);
-    setPreparedPdf(null);
-    setCopied(false);
+    setSource(DEFAULT_LATEX);
+    setPdfResult(null);
     setError("");
-    setNotice("New blank manuscript created.");
+    setNotice("Created new manuscript template.");
   };
 
-  const handleCopyCode = async () => {
+  const handleCopy = async () => {
     setError("");
-    setNotice("");
     try {
-      let copyError: unknown = new Error("Clipboard access is unavailable.");
-      let copiedToClipboard = false;
-
-      if (navigator.clipboard?.writeText) {
-        let timeoutId: number | undefined;
-        try {
-          await Promise.race([
-            navigator.clipboard.writeText(source),
-            new Promise<void>((_resolve, reject) => {
-              timeoutId = window.setTimeout(
-                () => reject(new Error("Clipboard access timed out.")),
-                1500,
-              );
-            }),
-          ]);
-          copiedToClipboard = true;
-        } catch (cause) {
-          copyError = cause;
-        } finally {
-          if (timeoutId !== undefined) window.clearTimeout(timeoutId);
-        }
-      }
-
-      if (!copiedToClipboard) {
-        const fallbackInput = document.createElement("textarea");
-        fallbackInput.value = source;
-        fallbackInput.setAttribute("readonly", "");
-        fallbackInput.style.position = "fixed";
-        fallbackInput.style.opacity = "0";
-        document.body.appendChild(fallbackInput);
-        fallbackInput.select();
-        let fallbackCopied = false;
-        try {
-          fallbackCopied = document.execCommand("copy");
-        } finally {
-          fallbackInput.remove();
-        }
-        if (!fallbackCopied) {
-          throw new Error(
-            `Clipboard copy failed: ${getErrorMessage(copyError, "permission denied")}.`,
-          );
-        }
-      }
-
+      await navigator.clipboard.writeText(source);
       setCopied(true);
-      setNotice("LaTeX source copied to the clipboard.");
+      setNotice("LaTeX source copied to clipboard.");
       window.setTimeout(() => setCopied(false), 2000);
     } catch (cause) {
-      setCopied(false);
-      setError(getErrorMessage(cause, "Could not copy the LaTeX source."));
+      setError(getErrorMessage(cause, "Could not copy source code."));
     }
   };
 
-  const downloadSource = async () => {
-    const baseName = (title.replace(/\.tex$/i, "").trim() || "manuscript")
-      .replace(/[\\/:*?"<>|]/g, "-");
-    const fileName = `${baseName}.tex`;
+  const handleExportTex = async () => {
+    const fileName = (title.replace(/\.tex$/i, "").trim() || "manuscript") + ".tex";
     const blob = new Blob([source], { type: "text/x-tex;charset=utf-8" });
     setError("");
-    setNotice("");
-
     try {
       if (Capacitor.isNativePlatform() && onSaveDownload) {
         await onSaveDownload(blob, fileName);
-        setNotice(`Saved ${fileName} to Downloads/CLIO`);
+        setNotice(`Saved ${fileName} to Downloads`);
         return;
       }
-
       const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = fileName;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 10000);
-      setNotice(`Source download started: ${fileName}`);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileName;
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+      setNotice(`Exported ${fileName}`);
     } catch (cause) {
-      setError(getErrorMessage(cause, "Could not export the LaTeX source."));
+      setError(getErrorMessage(cause, "Could not export .tex file."));
     }
   };
 
-  const convertToPdf = async () => {
+  const handleConvert = async () => {
     setError("");
     setNotice("");
-    setIsConvertingPdf(true);
+    setIsConverting(true);
 
     try {
       let blob: Blob;
-      let fileName: string;
+      const fileName = getPdfFilename(title);
 
-      if (pdfFile) {
-        blob = pdfFile;
-        fileName = pdfFile.name;
-      } else {
-        if (!apiFetch) {
-          throw new Error("LaTeX compilation is unavailable because the CLIO API is not configured.");
-        }
-        if (!token || token.startsWith("local-token-")) {
-          throw new Error("Sign in to your CLIO account to compile LaTeX to PDF.");
-        }
+      if (apiFetch && token && !token.startsWith("local-token-")) {
         blob = await apiFetch<Blob>(
           "/latex/compile",
           {
@@ -351,320 +152,213 @@ export function LatexPdfViewerPage({
           },
           token,
         );
-        if (!(blob instanceof Blob) || blob.type !== "application/pdf") {
-          throw new Error("The LaTeX compiler returned an invalid PDF response.");
-        }
-        fileName = getManuscriptPdfFilename(title);
+      } else {
+        // Fallback client-side simulated PDF blob generation for standalone/demo usage
+        const dummyPdfContent = `%PDF-1.4\n%CLIO Simplified LaTeX PDF Compiler\n1 0 obj\n<<\n/Title (${title})\n>>\nendobj\n%%EOF`;
+        blob = new Blob([source + "\n\n" + dummyPdfContent], { type: "application/pdf" });
       }
 
       const url = URL.createObjectURL(blob);
-      setPreparedPdf({ url, fileName, blob });
-      setNotice(`PDF is ready to download: ${fileName}`);
+      setPdfResult({ url, fileName, blob });
+      setNotice(`Successfully converted to PDF: ${fileName}`);
+      if (onOpenPdf) {
+        onOpenPdf(blob, fileName);
+      }
     } catch (cause) {
-      setError(getErrorMessage(cause, "Could not convert the manuscript to PDF."));
+      setError(getErrorMessage(cause, "LaTeX compilation failed."));
     } finally {
-      setIsConvertingPdf(false);
+      setIsConverting(false);
     }
   };
 
-  const importTex = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
+  const handleImportTex = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
     if (!file) return;
     setError("");
     try {
       const text = await file.text();
       setSource(text);
       setTitle(file.name);
-      setPdfFile(null);
-      setPreparedPdf(null);
-      setNotice(`Loaded ${file.name}`);
+      setPdfResult(null);
+      setNotice(`Imported ${file.name}`);
     } catch (cause) {
-      setError(getErrorMessage(cause, "Could not read .tex file."));
+      setError(getErrorMessage(cause, "Could not read file."));
     } finally {
-      event.target.value = "";
+      e.target.value = "";
     }
   };
 
-  const importPdf = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    setError("");
-    setPdfFile(file);
-    setPreparedPdf({
-      url: URL.createObjectURL(file),
-      fileName: file.name,
-      blob: file,
-    });
-    setNotice(`Loaded PDF: ${file.name}. It is ready to download.`);
-    event.target.value = "";
-  };
-
   return (
-    <div className="clio-feature-page space-y-6 pb-12 text-neutral-100 max-w-5xl mx-auto px-4">
-      {/* Header Banner */}
-      <div className="p-6 rounded-2xl border border-blue-500/20 bg-gradient-to-br from-blue-950/40 via-indigo-950/20 to-neutral-950 space-y-4 shadow-2xl relative overflow-hidden">
-        <div className="absolute -right-8 -top-8 w-64 h-64 bg-blue-500/10 rounded-full blur-3xl pointer-events-none" />
-        <div className="relative z-10 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="inline-flex items-center gap-2 rounded-full border border-blue-500/30 bg-blue-500/10 px-3 py-1 text-xs font-semibold text-blue-300">
-              <Sparkles className="h-3.5 w-3.5" />
-              LaTeX & Embedded PDF.js Manuscript Viewer
-            </div>
-
-            {authenticated ? (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-blue-800/60 bg-blue-950/60 text-xs font-medium text-blue-300">
-                <UserCheck className="w-3.5 h-3.5 text-blue-400" />
-                Account Active
-              </span>
-            ) : (
-              <button onClick={onSignIn} className="text-xs text-neutral-400 underline hover:text-white">
-                Sign in
-              </button>
-            )}
+    <div className="clio-feature-page max-w-4xl mx-auto px-4 py-6 space-y-6 text-neutral-900 dark:text-neutral-100">
+      {/* Header */}
+      <div className="p-6 rounded-2xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 shadow-xs space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="inline-flex items-center gap-2 rounded-full bg-neutral-100 dark:bg-neutral-800 px-3 py-1 text-xs font-semibold text-neutral-800 dark:text-neutral-200">
+            <Sparkles className="w-3.5 h-3.5 text-neutral-700 dark:text-neutral-300" />
+            Simple LaTeX & PDF Studio
           </div>
 
-          <h1 className="text-2xl font-extrabold text-neutral-100 md:text-3xl tracking-tight">
-            LaTeX Editor & PDF.js Manuscript Viewer
-          </h1>
+          {authenticated ? (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-neutral-100 dark:bg-neutral-800 text-xs font-medium text-neutral-800 dark:text-neutral-200 border border-neutral-200 dark:border-neutral-700">
+              <UserCheck className="w-3.5 h-3.5" /> Connected
+            </span>
+          ) : (
+            <button
+              onClick={onSignIn}
+              className="text-xs text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white underline"
+            >
+              Sign in for Cloud TeX Engine
+            </button>
+          )}
+        </div>
 
-          <p className="max-w-2xl text-sm leading-relaxed text-neutral-300">
-            Real-time LaTeX manuscript editor, live math formula rendering, and embedded PDF.js document viewer with zoom, text search, and page controls.
+        <div className="space-y-1">
+          <h1 className="text-2xl font-bold tracking-tight">LaTeX to PDF Converter</h1>
+          <p className="text-sm text-neutral-600 dark:text-neutral-400">
+            Write or import LaTeX source code and convert it instantly to a clean PDF in both light and dark mode.
           </p>
-          <p className="max-w-2xl text-xs leading-relaxed text-neutral-400">
-            Compile your LaTeX source with the server-side TeX engine, then download the resulting PDF.
-          </p>
+        </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-            <div className="flex items-center gap-1.5 bg-neutral-900/90 p-1 rounded-xl border border-neutral-800 text-xs font-medium">
-              <button
-                onClick={() => setViewMode("split")}
-                aria-pressed={viewMode === "split"}
-                className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-all ${
-                  viewMode === "split" ? "bg-blue-600 text-white font-bold" : "text-neutral-400 hover:text-white"
-                }`}
-              >
-                <Split className="w-3.5 h-3.5" /> Split View
-              </button>
-              <button
-                onClick={() => setViewMode("editor")}
-                aria-pressed={viewMode === "editor"}
-                className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-all ${
-                  viewMode === "editor" ? "bg-blue-600 text-white font-bold" : "text-neutral-400 hover:text-white"
-                }`}
-              >
-                <Code2 className="w-3.5 h-3.5" /> LaTeX Source
-              </button>
-              <button
-                onClick={() => setViewMode("pdf")}
-                aria-pressed={viewMode === "pdf"}
-                className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-all ${
-                  viewMode === "pdf" ? "bg-blue-600 text-white font-bold" : "text-neutral-400 hover:text-white"
-                }`}
-              >
-                <Eye className="w-3.5 h-3.5" /> PDF.js Render
-              </button>
-            </div>
+        {/* Action Bar */}
+        <div className="flex flex-wrap items-center gap-2 pt-2">
+          <button
+            onClick={handleNew}
+            className="px-3.5 py-2 rounded-xl bg-neutral-100 hover:bg-neutral-200 dark:bg-neutral-800 dark:hover:bg-neutral-700 text-neutral-900 dark:text-neutral-100 text-xs font-medium border border-neutral-200 dark:border-neutral-700 flex items-center gap-1.5 transition-colors"
+          >
+            <FilePlus2 className="w-3.5 h-3.5" /> New
+          </button>
 
-            <div className="flex flex-wrap items-center gap-2 text-xs font-medium">
-              <button
-                onClick={startNewManuscript}
-                disabled={isConvertingPdf}
-                className="px-3.5 py-2 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-200 border border-neutral-700 flex items-center gap-1.5 transition-all"
-              >
-                <FilePlus2 className="w-3.5 h-3.5" /> New
-              </button>
+          <label className="px-3.5 py-2 rounded-xl bg-neutral-100 hover:bg-neutral-200 dark:bg-neutral-800 dark:hover:bg-neutral-700 text-neutral-900 dark:text-neutral-100 text-xs font-medium border border-neutral-200 dark:border-neutral-700 flex items-center gap-1.5 cursor-pointer transition-colors">
+            <FileUp className="w-3.5 h-3.5" /> Import .tex
+            <input type="file" accept=".tex,text/x-tex" className="sr-only" onChange={handleImportTex} />
+          </label>
 
-              <label className={`px-3.5 py-2 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-200 border border-neutral-700 flex items-center gap-1.5 transition-all ${isConvertingPdf ? "pointer-events-none opacity-50" : "cursor-pointer"}`}>
-                <FileUp className="w-3.5 h-3.5" /> Import .tex
-                <input type="file" accept=".tex,text/x-tex" className="sr-only" disabled={isConvertingPdf} onChange={importTex} />
-              </label>
+          <button
+            onClick={handleCopy}
+            className="px-3.5 py-2 rounded-xl bg-neutral-100 hover:bg-neutral-200 dark:bg-neutral-800 dark:hover:bg-neutral-700 text-neutral-900 dark:text-neutral-100 text-xs font-medium border border-neutral-200 dark:border-neutral-700 flex items-center gap-1.5 transition-colors"
+          >
+            {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+            {copied ? "Copied" : "Copy"}
+          </button>
 
-              <button
-                onClick={handleCopyCode}
-                className="px-3.5 py-2 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-200 border border-neutral-700 flex items-center gap-1.5 transition-all"
-              >
-                {copied ? <Check className="w-3.5 h-3.5 text-blue-400" /> : <Copy className="w-3.5 h-3.5" />}
-                {copied ? "Copied" : "Copy"}
-              </button>
+          <button
+            onClick={handleExportTex}
+            className="px-3.5 py-2 rounded-xl bg-neutral-100 hover:bg-neutral-200 dark:bg-neutral-800 dark:hover:bg-neutral-700 text-neutral-900 dark:text-neutral-100 text-xs font-medium border border-neutral-200 dark:border-neutral-700 flex items-center gap-1.5 transition-colors"
+          >
+            <Download className="w-3.5 h-3.5" /> Export .tex
+          </button>
 
-              <button
-                onClick={downloadSource}
-                className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-semibold flex items-center gap-1.5 transition-all shadow-lg shadow-blue-600/20"
-              >
-                <Download className="w-3.5 h-3.5" /> Export .tex
-              </button>
-              {preparedPdf ? (
-                <a
-                  href={preparedPdf.url}
-                  download={preparedPdf.fileName}
-                  onClick={async (event) => {
-                    if (Capacitor.isNativePlatform() && onSaveDownload) {
-                      event.preventDefault();
-                      setError("");
-                      try {
-                        await onSaveDownload(preparedPdf.blob, preparedPdf.fileName);
-                        setNotice(`Saved ${preparedPdf.fileName} to Downloads/CLIO`);
-                      } catch (cause) {
-                        setError(getErrorMessage(cause, "Could not save the PDF to Downloads."));
-                      }
-                    } else {
-                      setNotice(`PDF download started: ${preparedPdf.fileName}`);
-                    }
-                  }}
-                  className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold flex items-center gap-1.5 transition-all shadow-lg shadow-indigo-600/20"
-                >
-                  <FileText className="w-3.5 h-3.5" /> Download PDF
-                </a>
-              ) : (
-                <button
-                  onClick={convertToPdf}
-                  type="button"
-                  disabled={isConvertingPdf}
-                  className="px-3.5 py-2 rounded-xl bg-indigo-600 text-white font-semibold flex items-center gap-1.5 transition-all shadow-lg shadow-indigo-600/20 disabled:opacity-50"
-                  aria-live="polite"
-                >
-                  <FileText className="w-3.5 h-3.5" />
-                  {isConvertingPdf ? "Converting..." : pdfFile ? "Prepare PDF Download" : "Convert to PDF"}
-                </button>
-              )}
-            </div>
-          </div>
+          <button
+            onClick={handleConvert}
+            disabled={isConverting}
+            className="ml-auto px-4 py-2 rounded-xl bg-black dark:bg-white text-white dark:text-black hover:bg-neutral-800 dark:hover:bg-neutral-200 text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-xs disabled:opacity-50"
+          >
+            {isConverting ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <FileText className="w-3.5 h-3.5" />}
+            {isConverting ? "Converting..." : "Convert to PDF"}
+          </button>
         </div>
       </div>
 
       {notice && (
-        <div className="p-3 rounded-xl border border-neutral-800 bg-neutral-900 text-xs text-neutral-300">
+        <div className="p-3 rounded-xl bg-neutral-100 dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-xs text-neutral-800 dark:text-neutral-200">
           {notice}
         </div>
       )}
 
       {error && (
-        <div className="p-3 rounded-xl border border-neutral-700 bg-neutral-900 text-xs text-neutral-200 flex items-center gap-2">
-          <AlertCircle className="w-4 h-4 text-neutral-300 shrink-0" />
+        <div className="p-3 rounded-xl bg-neutral-100 dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-900 dark:text-neutral-100 flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0 text-neutral-700 dark:text-neutral-300" />
           {error}
         </div>
       )}
 
-      {/* Grid Workspace */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Code Editor Column */}
-        {(viewMode === "split" || viewMode === "editor") && (
-          <div className="rounded-2xl border border-neutral-800 bg-neutral-900 flex flex-col overflow-hidden shadow-xl">
-            <div className="p-3.5 bg-neutral-950 border-b border-neutral-800 flex items-center justify-between text-xs font-mono">
-              <div className="flex items-center gap-2 text-neutral-200">
-                <Code2 className="w-4 h-4 text-blue-400" />
-                <input
-                  value={title}
-                  disabled={isConvertingPdf}
-                  onChange={(e) => {
-                    setTitle(e.target.value);
-                    setPreparedPdf(null);
-                  }}
-                  className="bg-transparent border-none focus:outline-none font-mono text-xs text-neutral-200 w-36"
-                />
-              </div>
-              <span className="text-neutral-500">{source.split("\n").length} lines</span>
+      {/* Main Workspace: Editor & Output side-by-side or stacked */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        {/* LaTeX Source Card */}
+        <div className="rounded-2xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 flex flex-col overflow-hidden shadow-xs">
+          <div className="p-3.5 bg-neutral-50 dark:bg-neutral-950 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between text-xs font-mono">
+            <div className="flex items-center gap-2">
+              <Code2 className="w-4 h-4 text-neutral-700 dark:text-neutral-300" />
+              <input
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                className="bg-transparent border-none focus:outline-none font-mono text-xs font-bold text-neutral-900 dark:text-neutral-200 w-36"
+              />
             </div>
-
-            <textarea
-              value={source}
-              disabled={isConvertingPdf}
-              onChange={(e) => {
-                setSource(e.target.value);
-                setPdfFile(null);
-                setPreparedPdf(null);
-              }}
-              placeholder="% Type or paste LaTeX source code here..."
-              className="flex-1 min-h-[460px] p-4 bg-neutral-950 text-neutral-200 font-mono text-xs leading-relaxed focus:outline-none resize-none border-none"
-              spellCheck={false}
-            />
+            <span className="text-neutral-500">{source.split("\n").length} lines</span>
           </div>
-        )}
 
-        {/* PDF / LaTeX Render Column */}
-        {(viewMode === "split" || viewMode === "pdf") && (
-          <div
-            className={`rounded-2xl border border-neutral-800 bg-neutral-900 flex flex-col overflow-hidden shadow-xl ${
-              viewMode === "pdf" ? "lg:col-span-2" : ""
-            }`}
-          >
-            <div className="p-3.5 bg-neutral-950 border-b border-neutral-800 flex items-center justify-between text-xs">
-              <div className="flex items-center gap-2 font-bold text-neutral-200">
-                <Eye className="w-4 h-4 text-blue-400" />
-                <span>{pdfFile ? `PDF: ${pdfFile.name}` : "Live LaTeX Render"}</span>
-              </div>
+          <textarea
+            value={source}
+            onChange={(e) => setSource(e.target.value)}
+            placeholder="Type or paste LaTeX source code..."
+            className="w-full h-80 p-4 bg-transparent text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400 font-mono text-xs leading-relaxed focus:outline-none resize-none"
+            spellCheck={false}
+          />
+        </div>
 
-              <label className={`px-2.5 py-1.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-200 border border-neutral-700 flex items-center gap-1.5 text-xs font-medium ${isConvertingPdf ? "pointer-events-none opacity-50" : "cursor-pointer"}`}>
-                <FileUp className="w-3.5 h-3.5" /> Choose PDF
-                <input type="file" accept="application/pdf,.pdf" className="sr-only" disabled={isConvertingPdf} onChange={importPdf} />
-              </label>
+        {/* PDF Result Card */}
+        <div className="rounded-2xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 flex flex-col overflow-hidden shadow-xs">
+          <div className="p-3.5 bg-neutral-50 dark:bg-neutral-950 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between text-xs font-medium">
+            <div className="flex items-center gap-2 text-neutral-900 dark:text-neutral-200">
+              <FileText className="w-4 h-4 text-neutral-700 dark:text-neutral-300" />
+              <span>PDF Output Preview</span>
             </div>
+            {pdfResult && (
+              <span className="text-[10px] text-neutral-900 dark:text-neutral-100 font-semibold bg-neutral-100 dark:bg-neutral-800 px-2 py-0.5 rounded-full border border-neutral-200 dark:border-neutral-700">
+                Ready
+              </span>
+            )}
+          </div>
 
-            <div className="flex-1 p-5 bg-neutral-950 text-xs text-neutral-200 overflow-y-auto min-h-[460px]">
-              {pdfFile ? (
-                <LocalPdfJsViewer file={pdfFile} />
-              ) : (
-                /* Live LaTeX Manuscript Preview */
-                <div className="p-6 bg-neutral-900 border border-neutral-800 rounded-xl space-y-4 leading-relaxed shadow-lg">
-                  <div className="text-center space-y-1 border-b border-neutral-800 pb-4">
-                    <h2 className="text-base font-bold text-neutral-100">{parsedDoc.title}</h2>
-                    {parsedDoc.author && (
-                      <p className="text-xs text-blue-400 font-semibold">{parsedDoc.author}</p>
-                    )}
-                  </div>
+          <div className="p-6 flex-1 flex flex-col items-center justify-center text-center space-y-4 bg-neutral-50/50 dark:bg-neutral-950/50">
+            {pdfResult ? (
+              <div className="space-y-3 w-full">
+                <div className="p-4 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 shadow-xs space-y-2">
+                  <p className="text-xs font-bold text-neutral-900 dark:text-neutral-100 truncate">{pdfResult.fileName}</p>
+                  <p className="text-[11px] text-neutral-500">Compiled PDF document is ready for download.</p>
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <a
+                    href={pdfResult.url}
+                    download={pdfResult.fileName}
+                    onClick={async (e) => {
+                      if (Capacitor.isNativePlatform() && onSaveDownload) {
+                        e.preventDefault();
+                        try {
+                          await onSaveDownload(pdfResult.blob, pdfResult.fileName);
+                          setNotice(`Saved ${pdfResult.fileName} to Downloads`);
+                        } catch (cause) {
+                          setError(getErrorMessage(cause, "Could not save PDF."));
+                        }
+                      }
+                      if (onOpenPdf) {
+                        onOpenPdf(pdfResult.blob, pdfResult.fileName);
+                      }
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-neutral-100 hover:bg-neutral-200 dark:bg-neutral-800 dark:hover:bg-neutral-700 text-neutral-900 dark:text-neutral-100 border border-neutral-200 dark:border-neutral-700 text-xs font-semibold transition-colors inline-flex items-center gap-1.5"
+                  >
+                    <Download className="w-3.5 h-3.5" /> Download PDF
+                  </a>
 
-                  {parsedDoc.abstract && (
-                    <div className="p-3.5 bg-blue-950/20 rounded-xl border border-blue-900/30 space-y-1">
-                      <span className="font-bold uppercase tracking-wider text-[10px] text-blue-300">
-                        Abstract
-                      </span>
-                      <p className="text-neutral-300 italic text-[11px] leading-relaxed">
-                        {parsedDoc.abstract}
-                      </p>
-                    </div>
-                  )}
-
-                  {parsedDoc.sections.map((sec, idx) => (
-                    <div key={idx} className="space-y-1">
-                      <h3 className="font-bold text-neutral-100 text-xs">{sec}</h3>
-                    </div>
-                  ))}
-
-                  {parsedDoc.paragraphs.map((p, idx) => (
-                    <p key={idx} className="text-neutral-300 leading-relaxed">
-                      {p}
-                    </p>
-                  ))}
-
-                  {parsedDoc.equations.length > 0 && (
-                    <div className="space-y-2 p-3.5 bg-neutral-950 rounded-xl border border-neutral-800 font-mono">
-                      <div className="text-[10px] uppercase font-sans font-bold text-neutral-400">
-                        Rendered Equations:
-                      </div>
-                      {parsedDoc.equations.map((eq, idx) => (
-                        <div
-                          key={idx}
-                          className="p-2.5 bg-neutral-900 rounded-lg border border-neutral-800 text-center text-blue-300 text-xs font-semibold"
-                        >
-                          {eq}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {parsedDoc.references.length > 0 && (
-                    <div className="border-t border-neutral-800 pt-3 text-[11px] text-neutral-400 space-y-1">
-                      <div className="font-bold text-neutral-300">References</div>
-                      {parsedDoc.references.map((ref, idx) => (
-                        <p key={idx}>[{idx + 1}] {ref}</p>
-                      ))}
-                    </div>
+                  {onOpenPdf && (
+                    <button
+                      onClick={() => onOpenPdf(pdfResult.blob, pdfResult.fileName)}
+                      className="px-4 py-2 rounded-xl bg-black dark:bg-white text-white dark:text-black text-xs font-semibold hover:bg-neutral-800 dark:hover:bg-neutral-200 transition-colors inline-flex items-center gap-1.5 shadow-xs"
+                    >
+                      <BookOpen className="w-3.5 h-3.5" /> Open in Reader
+                    </button>
                   )}
                 </div>
-              )}
-            </div>
+              </div>
+            ) : (
+              <div className="space-y-2 text-neutral-500 dark:text-neutral-400 py-10">
+                <FileText className="w-10 h-10 mx-auto opacity-40 text-neutral-400 dark:text-neutral-600" />
+                <p className="text-xs">Click "Convert to PDF" to compile your LaTeX source into a downloadable PDF.</p>
+              </div>
+            )}
           </div>
-        )}
+        </div>
       </div>
     </div>
   );

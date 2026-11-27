@@ -54,7 +54,14 @@ const EXPORT_OPTIONS: DatasetExportOption[] = [
   },
 ];
 
-export function KaggleIntegrationPage() {
+interface KaggleIntegrationPageProps {
+  token?: string | null;
+  user?: unknown;
+  apiFetch?: unknown;
+  onSignIn?: () => void;
+}
+
+export function KaggleIntegrationPage(_props: KaggleIntegrationPageProps) {
   const [kaggleUsername, setKaggleUsername] = useState("kojoben29");
   const [kaggleApiKey, setKaggleApiKey] = useState("••••••••••••••••••••••••••••••••");
   const [datasetTitle, setDatasetTitle] = useState("CLIO Academic Citation & Study Corpus");
@@ -90,21 +97,20 @@ export function KaggleIntegrationPage() {
   const selectedExport = EXPORT_OPTIONS.find((o) => o.id === selectedDatasetId) || EXPORT_OPTIONS[0];
 
   return (
-    <div className="clio-feature-page space-y-6 pb-12 text-neutral-100 max-w-5xl mx-auto px-4">
+    <div className="clio-feature-page space-y-6 pb-12 text-neutral-900 dark:text-neutral-100 max-w-5xl mx-auto px-4 py-6">
       {/* Header Banner */}
-      <div className="p-6 rounded-2xl border border-cyan-500/20 bg-gradient-to-br from-cyan-950/40 via-blue-950/20 to-neutral-950 space-y-4 shadow-2xl relative overflow-hidden">
-        <div className="absolute -right-8 -top-8 w-64 h-64 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none" />
-        <div className="relative z-10 space-y-3">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 text-xs font-semibold">
-            <Sparkles className="h-3.5 w-3.5" />
+      <div className="p-6 rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 space-y-4 shadow-xs">
+        <div className="space-y-3">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-neutral-100 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 text-neutral-800 dark:text-neutral-200 text-xs font-semibold">
+            <Sparkles className="h-3.5 w-3.5 text-neutral-700 dark:text-neutral-300" />
             Kaggle Data Integration Hub
           </div>
 
-          <h1 className="text-2xl font-extrabold text-neutral-100 md:text-3xl tracking-tight">
+          <h1 className="text-2xl font-bold text-neutral-900 dark:text-neutral-100 tracking-tight">
             Kaggle Dataset Feeder & Sync Pipeline
           </h1>
 
-          <p className="max-w-2xl text-sm leading-relaxed text-neutral-300">
+          <p className="max-w-2xl text-sm leading-relaxed text-neutral-600 dark:text-neutral-400">
             Export and feed CLIO study data, reference audit corpora, reading analytics, and AI summaries directly into Kaggle Datasets via official API integration.
           </p>
 
@@ -112,12 +118,12 @@ export function KaggleIntegrationPage() {
             <button
               onClick={handlePublishToKaggle}
               disabled={isPublishing || !isConnected}
-              className="px-4 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-semibold text-xs transition-all shadow-lg shadow-cyan-600/25 disabled:opacity-50 flex items-center gap-2"
+              className="px-4 py-2 rounded-xl bg-black hover:bg-neutral-800 dark:bg-white dark:hover:bg-neutral-200 text-white dark:text-black font-semibold text-xs transition-colors disabled:opacity-50 flex items-center gap-1.5"
             >
               {isPublishing ? (
-                <RefreshCw className="w-4 h-4 animate-spin" />
+                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
               ) : (
-                <Upload className="w-4 h-4" />
+                <Upload className="w-3.5 h-3.5" />
               )}
               {isPublishing ? "Publishing to Kaggle..." : "Feed Selected Data to Kaggle"}
             </button>
@@ -130,14 +136,14 @@ export function KaggleIntegrationPage() {
         {/* Left Column: API Config & Dataset Selection */}
         <div className="space-y-6">
           {/* Kaggle API Credentials Box */}
-          <div className="p-6 rounded-2xl bg-neutral-900 border border-neutral-800 space-y-4 shadow-xl">
+          <div className="p-6 rounded-2xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 space-y-4 shadow-xs">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-neutral-100 flex items-center gap-2">
-                <Key className="w-4 h-4 text-cyan-400" />
+              <h2 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 flex items-center gap-2">
+                <Key className="w-4 h-4 text-neutral-700 dark:text-neutral-300" />
                 Kaggle API Credentials
               </h2>
               {isConnected && (
-                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-400 bg-emerald-950/60 px-2 py-0.5 rounded-full border border-emerald-800/40">
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-neutral-800 dark:text-neutral-200 bg-neutral-100 dark:bg-neutral-800 px-2 py-0.5 rounded-full border border-neutral-200 dark:border-neutral-700">
                   <CheckCircle2 className="w-3 h-3" /> Connected
                 </span>
               )}
@@ -145,29 +151,29 @@ export function KaggleIntegrationPage() {
 
             <div className="space-y-3 text-xs">
               <div className="space-y-1">
-                <label className="text-neutral-400 font-medium">Kaggle Username:</label>
+                <label className="text-neutral-600 dark:text-neutral-400 font-medium block">Kaggle Username:</label>
                 <input
                   type="text"
                   value={kaggleUsername}
                   onChange={(e) => setKaggleUsername(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-200 focus:outline-none focus:border-cyan-500 font-mono"
+                  className="w-full px-3 py-2 rounded-xl bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 text-neutral-900 dark:text-neutral-100 focus:outline-none focus:border-black dark:focus:border-white font-mono"
                 />
               </div>
 
               <div className="space-y-1">
-                <label className="text-neutral-400 font-medium">Kaggle API Token (kaggle.json key):</label>
+                <label className="text-neutral-600 dark:text-neutral-400 font-medium block">Kaggle API Token (kaggle.json key):</label>
                 <input
                   type="password"
                   value={kaggleApiKey}
                   onChange={(e) => setKaggleApiKey(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-200 focus:outline-none focus:border-cyan-500 font-mono"
+                  className="w-full px-3 py-2 rounded-xl bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 text-neutral-900 dark:text-neutral-100 focus:outline-none focus:border-black dark:focus:border-white font-mono"
                 />
               </div>
 
               <button
                 onClick={handleTestConnection}
                 disabled={isConnecting}
-                className="w-full py-2 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-200 text-xs font-medium flex items-center justify-center gap-2 transition-all border border-neutral-700"
+                className="w-full py-2 rounded-xl bg-neutral-100 hover:bg-neutral-200 dark:bg-neutral-800 dark:hover:bg-neutral-700 text-neutral-900 dark:text-neutral-100 text-xs font-medium flex items-center justify-center gap-2 transition-colors border border-neutral-200 dark:border-neutral-700"
               >
                 {isConnecting ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Database className="w-3.5 h-3.5" />}
                 {isConnecting ? "Testing Connection..." : "Test Kaggle API Sync"}
@@ -176,9 +182,9 @@ export function KaggleIntegrationPage() {
           </div>
 
           {/* Dataset Type Selector */}
-          <div className="p-6 rounded-2xl bg-neutral-900 border border-neutral-800 space-y-4 shadow-xl">
-            <h2 className="text-sm font-semibold text-neutral-100 flex items-center gap-2">
-              <FileSpreadsheet className="w-4 h-4 text-cyan-400" />
+          <div className="p-6 rounded-2xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 space-y-4 shadow-xs">
+            <h2 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 flex items-center gap-2">
+              <FileSpreadsheet className="w-4 h-4 text-neutral-700 dark:text-neutral-300" />
               Select CLIO Data Package
             </h2>
 
@@ -187,19 +193,19 @@ export function KaggleIntegrationPage() {
                 <div
                   key={opt.id}
                   onClick={() => setSelectedDatasetId(opt.id)}
-                  className={`p-3.5 rounded-xl border cursor-pointer transition-all ${
+                  className={`p-3.5 rounded-xl border cursor-pointer transition-colors ${
                     selectedDatasetId === opt.id
-                      ? "bg-cyan-950/40 border-cyan-500 text-neutral-100 shadow-md shadow-cyan-500/10"
-                      : "bg-neutral-950 border-neutral-800 text-neutral-300 hover:border-neutral-700"
+                      ? "bg-neutral-100 dark:bg-neutral-800 border-black dark:border-white text-neutral-900 dark:text-white"
+                      : "bg-neutral-50 dark:bg-neutral-950 border-neutral-200 dark:border-neutral-800 text-neutral-700 dark:text-neutral-300 hover:border-neutral-400 dark:hover:border-neutral-700"
                   }`}
                 >
-                  <div className="flex items-center justify-between text-xs font-semibold">
+                  <div className="flex items-center justify-between text-xs font-semibold gap-2">
                     <span>{opt.title}</span>
-                    <span className="px-2 py-0.5 rounded bg-neutral-800 text-neutral-300 font-mono text-[10px]">
+                    <span className="px-2 py-0.5 rounded bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 text-neutral-800 dark:text-neutral-200 font-mono text-[10px]">
                       {opt.format}
                     </span>
                   </div>
-                  <p className="text-[11px] text-neutral-400 mt-1 leading-relaxed">{opt.description}</p>
+                  <p className="text-[11px] text-neutral-600 dark:text-neutral-400 mt-1 leading-relaxed">{opt.description}</p>
                 </div>
               ))}
             </div>
@@ -208,39 +214,39 @@ export function KaggleIntegrationPage() {
 
         {/* Right Column: Kaggle Metadata Config & Feed Output */}
         <div className="lg:col-span-2 space-y-6">
-          <div className="p-6 rounded-2xl bg-neutral-900 border border-neutral-800 space-y-5 shadow-xl">
-            <h2 className="text-sm font-semibold text-neutral-100 flex items-center gap-2">
-              <Upload className="w-4 h-4 text-cyan-400" />
+          <div className="p-6 rounded-2xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 space-y-5 shadow-xs">
+            <h2 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 flex items-center gap-2">
+              <Upload className="w-4 h-4 text-neutral-700 dark:text-neutral-300" />
               Kaggle Dataset Metadata (`dataset-metadata.json`)
             </h2>
 
             <div className="grid md:grid-cols-2 gap-4 text-xs">
               <div className="space-y-1">
-                <label className="text-neutral-400 font-medium">Dataset Title:</label>
+                <label className="text-neutral-600 dark:text-neutral-400 font-medium block">Dataset Title:</label>
                 <input
                   type="text"
                   value={datasetTitle}
                   onChange={(e) => setDatasetTitle(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-200 focus:outline-none focus:border-cyan-500"
+                  className="w-full px-3 py-2 rounded-xl bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 text-neutral-900 dark:text-neutral-100 focus:outline-none focus:border-black dark:focus:border-white"
                 />
               </div>
 
               <div className="space-y-1">
-                <label className="text-neutral-400 font-medium">Dataset Slug / Path:</label>
+                <label className="text-neutral-600 dark:text-neutral-400 font-medium block">Dataset Slug / Path:</label>
                 <input
                   type="text"
                   value={datasetSlug}
                   onChange={(e) => setDatasetSlug(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-200 font-mono focus:outline-none focus:border-cyan-500"
+                  className="w-full px-3 py-2 rounded-xl bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 text-neutral-900 dark:text-neutral-100 font-mono focus:outline-none focus:border-black dark:focus:border-white"
                 />
               </div>
 
               <div className="space-y-1">
-                <label className="text-neutral-400 font-medium">Open Source License:</label>
+                <label className="text-neutral-600 dark:text-neutral-400 font-medium block">Open Source License:</label>
                 <select
                   value={license}
                   onChange={(e) => setLicense(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-neutral-950 border border-neutral-800 text-neutral-200 focus:outline-none focus:border-cyan-500"
+                  className="w-full px-3 py-2 rounded-xl bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 text-neutral-900 dark:text-neutral-100 focus:outline-none focus:border-black dark:focus:border-white"
                 >
                   <option value="CC-BY-4.0">Creative Commons Attribution 4.0 (CC-BY-4.0)</option>
                   <option value="MIT">MIT License</option>
@@ -249,20 +255,24 @@ export function KaggleIntegrationPage() {
               </div>
 
               <div className="space-y-1">
-                <label className="text-neutral-400 font-medium">Visibility Settings:</label>
-                <div className="flex items-center gap-3 pt-1">
+                <label className="text-neutral-600 dark:text-neutral-400 font-medium block">Visibility Settings:</label>
+                <div className="flex items-center gap-2 pt-1">
                   <button
                     onClick={() => setIsPublic(true)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all ${
-                      isPublic ? "bg-cyan-600 text-white font-bold" : "bg-neutral-800 text-neutral-400"
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors border ${
+                      isPublic
+                        ? "bg-black text-white border-black dark:bg-white dark:text-black dark:border-white font-semibold"
+                        : "bg-neutral-100 text-neutral-600 border-neutral-200 dark:bg-neutral-800 dark:text-neutral-400 dark:border-neutral-700"
                     }`}
                   >
                     <Globe className="w-3.5 h-3.5" /> Public Dataset
                   </button>
                   <button
                     onClick={() => setIsPublic(false)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all ${
-                      !isPublic ? "bg-cyan-600 text-white font-bold" : "bg-neutral-800 text-neutral-400"
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors border ${
+                      !isPublic
+                        ? "bg-black text-white border-black dark:bg-white dark:text-black dark:border-white font-semibold"
+                        : "bg-neutral-100 text-neutral-600 border-neutral-200 dark:bg-neutral-800 dark:text-neutral-400 dark:border-neutral-700"
                     }`}
                   >
                     <Lock className="w-3.5 h-3.5" /> Private
@@ -272,19 +282,19 @@ export function KaggleIntegrationPage() {
             </div>
 
             {/* Selected Dataset Details */}
-            <div className="p-4 rounded-xl bg-neutral-950 border border-neutral-800 space-y-3 text-xs">
+            <div className="p-4 rounded-xl bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 space-y-3 text-xs">
               <div className="flex items-center justify-between">
-                <span className="font-semibold text-neutral-200">
+                <span className="font-semibold text-neutral-900 dark:text-neutral-100">
                   Data Structure Preview ({selectedExport.recordsCount} records):
                 </span>
-                <span className="font-mono text-cyan-400 font-bold">{selectedExport.format} Format</span>
+                <span className="font-mono text-neutral-700 dark:text-neutral-300 font-bold">{selectedExport.format} Format</span>
               </div>
 
               <div className="flex flex-wrap gap-1.5">
                 {selectedExport.sampleColumns.map((col, idx) => (
                   <span
                     key={idx}
-                    className="px-2 py-1 rounded bg-neutral-900 border border-neutral-800 font-mono text-[11px] text-cyan-300"
+                    className="px-2 py-1 rounded bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 font-mono text-[11px] text-neutral-800 dark:text-neutral-200"
                   >
                     {col}
                   </span>
@@ -296,7 +306,7 @@ export function KaggleIntegrationPage() {
             <button
               onClick={handlePublishToKaggle}
               disabled={isPublishing}
-              className="w-full py-3 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs transition-all shadow-xl shadow-cyan-600/20 flex items-center justify-center gap-2"
+              className="w-full py-2.5 rounded-xl bg-black hover:bg-neutral-800 dark:bg-white dark:hover:bg-neutral-200 text-white dark:text-black font-semibold text-xs transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
             >
               {isPublishing ? (
                 <>
@@ -314,23 +324,23 @@ export function KaggleIntegrationPage() {
 
           {/* Published Result Banner */}
           {publishSuccess && (
-            <div className="p-6 rounded-2xl bg-emerald-950/40 border border-emerald-800/60 space-y-3">
-              <div className="flex items-center gap-2 text-emerald-300 font-bold text-sm">
-                <CheckCircle2 className="w-5 h-5 text-emerald-400" />
+            <div className="p-6 rounded-2xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 space-y-3 shadow-xs">
+              <div className="flex items-center gap-2 text-neutral-900 dark:text-neutral-100 font-bold text-sm">
+                <CheckCircle2 className="w-5 h-5" />
                 Successfully Fed Data to Kaggle Datasets!
               </div>
 
-              <p className="text-xs text-neutral-300">
-                Your dataset has been packaged with <code className="text-emerald-300">dataset-metadata.json</code> and created on Kaggle.
+              <p className="text-xs text-neutral-600 dark:text-neutral-400">
+                Your dataset has been packaged with <code className="font-mono text-neutral-900 dark:text-neutral-100">dataset-metadata.json</code> and created on Kaggle.
               </p>
 
-              <div className="p-3 rounded-xl bg-neutral-950 border border-neutral-800 flex items-center justify-between font-mono text-xs text-emerald-300">
+              <div className="p-3 rounded-xl bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 flex items-center justify-between font-mono text-xs text-neutral-900 dark:text-neutral-100">
                 <span className="truncate">{publishedUrl}</span>
                 <a
                   href={publishedUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-sans font-semibold flex items-center gap-1.5 shrink-0 ml-2 shadow-md"
+                  className="px-3 py-1.5 rounded-lg bg-black hover:bg-neutral-800 dark:bg-white dark:hover:bg-neutral-200 text-white dark:text-black text-xs font-sans font-semibold flex items-center gap-1.5 shrink-0 ml-2"
                 >
                   Open on Kaggle <ExternalLink className="w-3.5 h-3.5" />
                 </a>

@@ -46,7 +46,7 @@ class Settings(BaseSettings):
     # AI
     ai_provider: Literal["ollama", "gemini", "openai", "anthropic", "groq"] = "gemini"
     gemini_api_key: Optional[str] = None
-    gemini_model: str = "gemini-3.1-flash-lite"
+    gemini_model: str = "gemini-3.5-flash"
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.2"
     embedding_model: str = "nomic-embed-text"

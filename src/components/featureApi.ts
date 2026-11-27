@@ -7,9 +7,14 @@ export type FeatureApiFetch = <T = unknown>(
 export function hasCloudSession(token: string | null | undefined): boolean {
   if (token && token.trim().length > 0) return true;
   try {
-    const user = localStorage.getItem("clio_user");
+    const isSaved = localStorage.getItem("clio_save_login") === "true";
+    const user = isSaved
+      ? localStorage.getItem("clio_user")
+      : sessionStorage.getItem("clio_user");
     if (user && user !== "null" && user !== "undefined") return true;
-    const clioToken = localStorage.getItem("clio_token");
+    const clioToken = isSaved
+      ? localStorage.getItem("clio_token")
+      : sessionStorage.getItem("clio_token");
     if (clioToken && clioToken.trim().length > 0) return true;
   } catch {
     // ignore

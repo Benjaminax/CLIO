@@ -33,7 +33,14 @@ class AIService:
         full_prompt = f"{system_instruction}\n\n{prompt}" if system_instruction else prompt
 
         if self.provider == "gemini" and self.api_key:
-            candidate_models = [self.gemini_model_name, "gemini-3.1-flash-lite", "gemini-3.8-flash", "gemini-3.5-flash-lite"]
+            candidate_models = [
+                self.gemini_model_name,
+                "gemini-3.5-flash",
+                "gemini-3.1-flash-lite",
+                "gemini-3.5-flash-lite",
+                "gemini-3.8-flash",
+                "gemini-flash-latest",
+            ]
             # Deduplicate while preserving order
             seen = set()
             models_to_try = [m for m in candidate_models if not (m in seen or seen.add(m))]

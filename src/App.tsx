@@ -30,6 +30,7 @@ import {
   Compass,
   Database,
   Download,
+  Edit3,
   ExternalLink,
   Eye,
   File,
@@ -686,7 +687,7 @@ function PdfDocumentView({
           if (response.ok) {
             blob = await response.blob();
             // Cache locally for offline APK support
-            await saveLocalPdf(item.id, blob as File).catch(() => {});
+            await saveLocalPdf(item.id, blob as File).catch(() => { });
           }
         } catch (fetchErr) {
           console.warn("Could not fetch remote PDF file:", fetchErr);
@@ -741,7 +742,7 @@ function PdfDocumentView({
 
     return () => {
       cancelled = true;
-      loadingTask?.destroy().catch(() => {});
+      loadingTask?.destroy().catch(() => { });
     };
   }, [item.id, token, onPageCount, fallbackChapters]);
 
@@ -830,13 +831,94 @@ function PdfDocumentView({
   );
 }
 
+// ─── Auth Session Storage Helpers ────────────────────────────────────────────
+function isLoginSavedOnDevice(): boolean {
+  try {
+    return localStorage.getItem("clio_save_login") === "true";
+  } catch {
+    return false;
+  }
+}
+
+function getStoredAuthToken(): string | null {
+  try {
+    if (localStorage.getItem("clio_save_login") === "true") {
+      return localStorage.getItem("clio_token");
+    }
+    return sessionStorage.getItem("clio_token");
+  } catch {
+    return null;
+  }
+}
+
+function getStoredAuthUser(): User | null {
+  try {
+    const isSaved = localStorage.getItem("clio_save_login") === "true";
+    const raw = isSaved ? localStorage.getItem("clio_user") : sessionStorage.getItem("clio_user");
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function persistAuthSession(tok: string, u: User, refreshToken?: string, saveLogin: boolean = false) {
+  try {
+    if (saveLogin) {
+      localStorage.setItem("clio_save_login", "true");
+      localStorage.setItem("clio_token", tok);
+      localStorage.setItem("clio_user", JSON.stringify(u));
+      if (refreshToken) localStorage.setItem("clio_refresh_token", refreshToken);
+      sessionStorage.removeItem("clio_token");
+      sessionStorage.removeItem("clio_user");
+      sessionStorage.removeItem("clio_refresh_token");
+    } else {
+      localStorage.setItem("clio_save_login", "false");
+      localStorage.removeItem("clio_token");
+      localStorage.removeItem("clio_user");
+      localStorage.removeItem("clio_refresh_token");
+      sessionStorage.setItem("clio_token", tok);
+      sessionStorage.setItem("clio_user", JSON.stringify(u));
+      if (refreshToken) sessionStorage.setItem("clio_refresh_token", refreshToken);
+    }
+  } catch (error) {
+    console.warn("Unable to persist auth session:", error);
+  }
+}
+
+function updateStoredUser(u: User) {
+  try {
+    if (isLoginSavedOnDevice()) {
+      localStorage.setItem("clio_user", JSON.stringify(u));
+    } else {
+      sessionStorage.setItem("clio_user", JSON.stringify(u));
+    }
+  } catch (error) {
+    console.warn("Unable to update stored user:", error);
+  }
+}
+
+function clearAuthSession() {
+  try {
+    localStorage.removeItem("clio_save_login");
+    localStorage.removeItem("clio_token");
+    localStorage.removeItem("clio_user");
+    localStorage.removeItem("clio_refresh_token");
+    sessionStorage.removeItem("clio_token");
+    sessionStorage.removeItem("clio_user");
+    sessionStorage.removeItem("clio_refresh_token");
+  } catch (error) {
+    console.warn("Unable to clear auth session:", error);
+  }
+}
+
 let activeWorkingBase: string | null = null;
 let refreshInFlight: Promise<{ accessToken: string } | null> | null = null;
 
 function refreshAuthSession(base: string): Promise<{ accessToken: string } | null> {
   if (!refreshInFlight) {
     const request = (async () => {
-      const savedRefreshToken = localStorage.getItem("clio_refresh_token");
+      const savedRefreshToken =
+        localStorage.getItem("clio_refresh_token") || sessionStorage.getItem("clio_refresh_token");
       const response = await fetch(`${base}/auth/refresh`, {
         method: "POST",
         credentials: "include",
@@ -850,9 +932,16 @@ function refreshAuthSession(base: string): Promise<{ accessToken: string } | nul
       const nextRefreshToken = payload?.data?.refresh_token || payload?.refresh_token;
       if (typeof accessToken !== "string" || !accessToken) return null;
 
-      localStorage.setItem("clio_token", accessToken);
-      if (typeof nextRefreshToken === "string" && nextRefreshToken) {
-        localStorage.setItem("clio_refresh_token", nextRefreshToken);
+      if (isLoginSavedOnDevice()) {
+        localStorage.setItem("clio_token", accessToken);
+        if (typeof nextRefreshToken === "string" && nextRefreshToken) {
+          localStorage.setItem("clio_refresh_token", nextRefreshToken);
+        }
+      } else {
+        sessionStorage.setItem("clio_token", accessToken);
+        if (typeof nextRefreshToken === "string" && nextRefreshToken) {
+          sessionStorage.setItem("clio_refresh_token", nextRefreshToken);
+        }
       }
       window.dispatchEvent(
         new CustomEvent("clio-auth-session-updated", { detail: { token: accessToken } }),
@@ -909,7 +998,7 @@ async function apiFetch(
       didTimeout = true;
       try {
         abortController.abort(new Error(`Request timed out after ${requestTimeoutMs / 1000}s`));
-      } catch {}
+      } catch { }
     }, requestTimeoutMs);
 
     try {
@@ -959,10 +1048,10 @@ async function apiFetch(
     const validationErrors = errorResponse?.error?.details?.errors;
     const message = Array.isArray(validationErrors)
       ? validationErrors
-          .map((error: { field?: string; message?: string }) =>
-            [error.field, error.message].filter(Boolean).join(": "),
-          )
-          .join(". ")
+        .map((error: { field?: string; message?: string }) =>
+          [error.field, error.message].filter(Boolean).join(": "),
+        )
+        .join(". ")
       : typeof errorResponse?.detail === "string"
         ? errorResponse.detail
         : typeof errorResponse?.message === "string"
@@ -990,12 +1079,12 @@ function readPendingSyncActions(): PendingSyncAction[] {
     const saved = JSON.parse(localStorage.getItem("clio_pending_sync") || "[]");
     return Array.isArray(saved)
       ? saved.filter(
-          (action) =>
-            action &&
-            typeof action.id === "string" &&
-            typeof action.path === "string" &&
-            (action.method === "POST" || action.method === "PATCH" || action.method === "DELETE"),
-        )
+        (action) =>
+          action &&
+          typeof action.id === "string" &&
+          typeof action.path === "string" &&
+          (action.method === "POST" || action.method === "PATCH" || action.method === "DELETE"),
+      )
       : [];
   } catch (error) {
     console.error("Unable to read pending offline changes:", error);
@@ -1303,7 +1392,7 @@ function Cover({ item, large = false }: { item: LibraryItem; large?: boolean }) 
     const renderFirstPage = async () => {
       try {
         let blob = await getLocalPdf(item.id);
-        const token = localStorage.getItem("clio_token");
+        const token = getStoredAuthToken();
         if (!blob && token && !token.startsWith("local-token-")) {
           const response = await fetch(`${API}/library/${encodeURIComponent(item.id)}/file`, {
             headers: { Authorization: "Bearer " + token },
@@ -1526,17 +1615,35 @@ function getReaderPosition(
 function AuthModal({
   onAuth,
   close,
+  isGate = false,
+  isDarkMode = false,
+  onToggleTheme,
 }: {
-  onAuth: (token: string, user: User, refreshToken?: string) => void;
-  close: () => void;
+  onAuth: (token: string, user: User, refreshToken?: string, saveLogin?: boolean) => void;
+  close?: () => void;
+  isGate?: boolean;
+  isDarkMode?: boolean;
+  onToggleTheme?: () => void;
 }) {
   const [mode, setMode] = useState<"login" | "register">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
   const [username, setUsername] = useState("");
+  const [saveLogin, setSaveLogin] = useState(() => isLoginSavedOnDevice());
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const enterAsGuest = () => {
+    const guestToken = `local-token-guest-${Date.now()}`;
+    const guestUser: User = {
+      id: `guest-${Date.now()}`,
+      email: "guest@clio.workspace",
+      full_name: "Guest Reader",
+      username: "guest",
+    };
+    onAuth(guestToken, guestUser, undefined, false);
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1571,6 +1678,7 @@ function AuthModal({
               avatar_url: result.user.avatar_url,
             },
             result.refresh_token,
+            saveLogin,
           );
           return;
         }
@@ -1592,6 +1700,7 @@ function AuthModal({
               avatar_url: result.user.avatar_url,
             },
             result.refresh_token,
+            saveLogin,
           );
           return;
         }
@@ -1626,29 +1735,63 @@ function AuthModal({
       full_name: cleanFullName || "CLIO User",
       username: cleanUsername,
     };
-    onAuth(localToken, localUser);
+    onAuth(localToken, localUser, undefined, saveLogin);
     setLoading(false);
   };
 
   return (
-    <div className="overlay auth-overlay" role="presentation" onMouseDown={close} onClick={close}>
+    <div
+      className="overlay auth-overlay"
+      role="presentation"
+      onMouseDown={close ? () => close() : undefined}
+      onClick={close ? () => close() : undefined}
+    >
+      {/* Gate mini-topbar shown when no token (full entry gate) */}
+      {isGate && onToggleTheme && (
+        <div className="auth-gate-topbar" onClick={(e) => e.stopPropagation()}>
+          <b className="brand-word">CLIO</b>
+          <button
+            className="icon-btn theme-toggle auth-theme-toggle"
+            onClick={onToggleTheme}
+            aria-label={`Switch to ${isDarkMode ? "light" : "dark"} mode`}
+            title={`Switch to ${isDarkMode ? "light" : "dark"} mode`}
+            aria-pressed={isDarkMode}
+          >
+            {isDarkMode ? <Sun size={17} /> : <Moon size={17} />}
+          </button>
+        </div>
+      )}
       <div
         className="modal auth-modal"
         role="dialog"
         aria-modal="true"
         aria-labelledby="auth-modal-title"
-        style={{ maxWidth: 420 }}
+        style={{ maxWidth: 440 }}
         onMouseDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-head">
           <div>
-            <span className="eyebrow">CLIO ACCOUNT</span>
-            <h2 id="auth-modal-title">{mode === "login" ? "Sign in to CLIO" : "Create account"}</h2>
+            <span className="eyebrow">{isGate ? "CLIO PLATFORM GATEWAY" : "CLIO ACCOUNT"}</span>
+            <h2 id="auth-modal-title">
+              {isGate
+                ? "Sign in to enter CLIO"
+                : mode === "login"
+                  ? "Sign in to CLIO"
+                  : "Create account"}
+            </h2>
+            {isGate && (
+              <p className="auth-gate-desc">
+                Sign in to link all platform amenities — Study Workspace, AI Mind Map, Citation Checker,
+                LaTeX & PDF Viewer, Kaggle, Collections, and cloud reading memory.
+              </p>
+            )}
           </div>
-          <button onClick={close} aria-label="Close sign in">
-            <X size={18} />
-          </button>
+          {close && (
+            <button onClick={close} aria-label="Close sign in">
+              <X size={18} />
+            </button>
+          )}
         </div>
         <form onSubmit={submit} className="auth-form">
           {mode === "register" && (
@@ -1701,17 +1844,32 @@ function AuthModal({
               minLength={8}
             />
           </label>
+
+          <label className="auth-save-login-label">
+            <input
+              type="checkbox"
+              checked={saveLogin}
+              onChange={(e) => setSaveLogin(e.target.checked)}
+            />
+            <span>Save login on this device</span>
+          </label>
+          <span className="auth-save-login-hint">
+            {saveLogin
+              ? "✓ You will stay signed in and keep amenities linked across sessions."
+              : "⚠ Login will not be saved. You will need to sign in each time you enter CLIO."}
+          </span>
+
           {error && <p style={{ color: "#ef4444", fontSize: 13, margin: 0 }}>{error}</p>}
           <button className="primary" type="submit" disabled={loading} style={{ marginTop: 4 }}>
             {loading ? (
               <Loader2 size={16} className="spin" />
             ) : mode === "login" ? (
               <>
-                <LogIn size={15} /> Sign in
+                <LogIn size={15} /> Sign in & Link Amenities
               </>
             ) : (
               <>
-                <User size={15} /> Create account
+                <User size={15} /> Create account & Link Amenities
               </>
             )}
           </button>
@@ -1726,6 +1884,21 @@ function AuthModal({
             {mode === "login" ? "Create a new account" : "Already have an account? Sign in"}
           </button>
         </form>
+
+        {isGate && (
+          <div className="auth-gate-footer">
+            <button
+              type="button"
+              className="auth-guest-button"
+              onClick={enterAsGuest}
+            >
+              Continue as Offline Guest
+            </button>
+            <p className="auth-guest-note">
+              Guest session is not saved. All platform amenities remain accessible locally; cloud sync is disabled until you sign in.
+            </p>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -1787,13 +1960,13 @@ function Dashboard({
       const saved = JSON.parse(localStorage.getItem("clio_reading_activity") || "[]");
       return Array.isArray(saved)
         ? (saved as {
-            key?: string;
-            date: string;
-            itemId: string;
-            title: string;
-            page: number;
-            timestamp: number;
-          }[])
+          key?: string;
+          date: string;
+          itemId: string;
+          title: string;
+          page: number;
+          timestamp: number;
+        }[])
         : [];
     } catch (error) {
       console.warn("Unable to load reading activity:", error);
@@ -1885,93 +2058,93 @@ function Dashboard({
     icon: any;
     action?: () => void;
   }[] = [
-    {
-      label: "Import a file",
-      description: "Add a book or document",
-      icon: Upload,
-      action: openImport,
-    },
-    {
-      page: "My Library",
-      label: "My library",
-      description: "Browse everything you saved",
-      icon: Library,
-    },
-    {
-      page: "Discover Books",
-      label: "Discover books",
-      description: "Find something new to read",
-      icon: Compass,
-    },
-    {
-      page: "Collections",
-      label: "Collections",
-      description: "Organise related ideas",
-      icon: Folder,
-    },
-    {
-      page: "Ask Your Library",
-      label: "Ask your library",
-      description: "Find answers in your files",
-      icon: Sparkles,
-    },
-    {
-      page: "Study Workspace",
-      label: "Study workspace",
-      description: "Turn reading into progress",
-      icon: BrainCircuit,
-    },
-    {
-      page: "File Converter",
-      label: "File converter",
-      description: "Change document formats",
-      icon: ArrowLeftRight,
-    },
-    {
-      page: "Downloaded Files",
-      label: "Downloaded files",
-      description: "Reopen saved exports",
-      icon: Download,
-    },
-    {
-      page: "PDF Toolkit",
-      label: "PDF toolkit",
-      description: "Extract and manage PDF pages",
-      icon: FileArchive,
-    },
-    {
-      page: "Reading Dashboard",
-      label: "Reading dashboard",
-      description: "Track time and progress",
-      icon: BarChart3,
-    },
-    {
-      page: "Highlights",
-      label: "Highlights",
-      description: "Return to saved passages",
-      icon: Highlighter,
-    },
-    {
-      page: "Reading Memory",
-      label: "Reading memory",
-      description: "Review your reading trail",
-      icon: BookMarked,
-    },
-    {
-      page: "Knowledge Graph",
-      label: "Knowledge graph",
-      description: "See connections across files",
-      icon: Network,
-    },
-    { page: "Profile", label: "Profile", description: "Manage your account", icon: User },
-    { page: "Settings", label: "Settings", description: "Adjust your preferences", icon: Settings },
-    {
-      page: "Help and Support",
-      label: "Help and support",
-      description: "Get guidance when needed",
-      icon: CircleHelp,
-    },
-  ];
+      {
+        label: "Import a file",
+        description: "Add a book or document",
+        icon: Upload,
+        action: openImport,
+      },
+      {
+        page: "My Library",
+        label: "My library",
+        description: "Browse everything you saved",
+        icon: Library,
+      },
+      {
+        page: "Discover Books",
+        label: "Discover books",
+        description: "Find something new to read",
+        icon: Compass,
+      },
+      {
+        page: "Collections",
+        label: "Collections",
+        description: "Organise related ideas",
+        icon: Folder,
+      },
+      {
+        page: "Ask Your Library",
+        label: "Ask your library",
+        description: "Find answers in your files",
+        icon: Sparkles,
+      },
+      {
+        page: "Study Workspace",
+        label: "Study workspace",
+        description: "Turn reading into progress",
+        icon: BrainCircuit,
+      },
+      {
+        page: "File Converter",
+        label: "File converter",
+        description: "Change document formats",
+        icon: ArrowLeftRight,
+      },
+      {
+        page: "Downloaded Files",
+        label: "Downloaded files",
+        description: "Reopen saved exports",
+        icon: Download,
+      },
+      {
+        page: "PDF Toolkit",
+        label: "PDF toolkit",
+        description: "Extract and manage PDF pages",
+        icon: FileArchive,
+      },
+      {
+        page: "Reading Dashboard",
+        label: "Reading dashboard",
+        description: "Track time and progress",
+        icon: BarChart3,
+      },
+      {
+        page: "Highlights",
+        label: "Highlights",
+        description: "Return to saved passages",
+        icon: Highlighter,
+      },
+      {
+        page: "Reading Memory",
+        label: "Reading memory",
+        description: "Review your reading trail",
+        icon: BookMarked,
+      },
+      {
+        page: "Knowledge Graph",
+        label: "Knowledge graph",
+        description: "See connections across files",
+        icon: Network,
+      },
+      { page: "Profile", label: "Profile", description: "Manage your account", icon: User },
+      { page: "Settings", label: "Settings", description: "Adjust your preferences", icon: Settings },
+      {
+        page: "Help and Support",
+        label: "Help and support",
+        description: "Get guidance when needed",
+        icon: CircleHelp,
+      },
+    ];
 
   return (
     <main className="page dashboard">
@@ -3350,15 +3523,15 @@ function LibraryPage({
                 {(organization[item.id]?.collection ||
                   item.collectionName ||
                   organization[item.id]?.tags?.length) && (
-                  <div className="library-metadata-tags">
-                    {(organization[item.id]?.collection || item.collectionName) && (
-                      <span>{organization[item.id]?.collection || item.collectionName}</span>
-                    )}
-                    {itemTags(item).map((tag) => (
-                      <span key={tag}>#{tag}</span>
-                    ))}
-                  </div>
-                )}
+                    <div className="library-metadata-tags">
+                      {(organization[item.id]?.collection || item.collectionName) && (
+                        <span>{organization[item.id]?.collection || item.collectionName}</span>
+                      )}
+                      {itemTags(item).map((tag) => (
+                        <span key={tag}>#{tag}</span>
+                      ))}
+                    </div>
+                  )}
                 <button
                   className="library-edit-tags"
                   onClick={(event) => {
@@ -3414,8 +3587,8 @@ function LibraryPage({
                     {item.author}
                     {itemTags(item).length
                       ? ` · ${itemTags(item)
-                          .map((tag) => `#${tag}`)
-                          .join(" ")}`
+                        .map((tag) => `#${tag}`)
+                        .join(" ")}`
                       : ""}
                   </small>
                 </span>
@@ -3585,12 +3758,12 @@ function AskPage({
         content:
           matches.length > 0
             ? `Found ${matches.length} item${matches.length === 1 ? "" : "s"} in your local library matching "${q}":\n\n` +
-              matches
-                .slice(0, 5)
-                .map((item) => `• **${item.title}** (${item.type})${item.author ? ` by ${item.author}` : ""}`)
-                .join("\n") +
-              (matches.length > 5 ? `\n…and ${matches.length - 5} more.` : "") +
-              "\n\n> _Connect to the backend to use full CLIO Intelligence AI features._"
+            matches
+              .slice(0, 5)
+              .map((item) => `• **${item.title}** (${item.type})${item.author ? ` by ${item.author}` : ""}`)
+              .join("\n") +
+            (matches.length > 5 ? `\n…and ${matches.length - 5} more.` : "") +
+            "\n\n> _Connect to the backend to use full CLIO Intelligence AI features._"
             : `No items in your local library match "${q}".\n\n> _CLIO Intelligence AI features require a backend connection. You are currently in local workspace mode._`,
         timestamp: new Date(),
       };
@@ -3635,7 +3808,7 @@ function AskPage({
     } catch (err: any) {
       const message = String(err?.message || "");
       if (/not authenticated|invalid or expired token|unauthorized/i.test(message)) {
-        localStorage.removeItem("clio_token");
+        clearAuthSession();
         setError("Your session expired. Please sign in again to use CLIO Intelligence.");
         onAuthRequired();
       } else {
@@ -3691,17 +3864,17 @@ function AskPage({
   const prompts =
     items.length > 0
       ? [
-          `Summarise "${items[0]?.title}"`,
-          "What are the key themes across my library?",
-          "Find connections between my documents",
-          "Create a study plan from my materials",
-        ]
+        `Summarise "${items[0]?.title}"`,
+        "What are the key themes across my library?",
+        "Find connections between my documents",
+        "Create a study plan from my materials",
+      ]
       : [
-          "How does CLIO's AI work?",
-          "What file types can I import?",
-          "How do I organise my library?",
-          "What is the best way to take notes while reading?",
-        ];
+        "How does CLIO's AI work?",
+        "What file types can I import?",
+        "How do I organise my library?",
+        "What is the best way to take notes while reading?",
+      ];
 
   return (
     <main className="page ask-page">
@@ -4023,7 +4196,7 @@ function Reader({
     if (typeof navigator !== "undefined" && navigator.vibrate) {
       try {
         navigator.vibrate(12);
-      } catch {}
+      } catch { }
     }
   }, []);
 
@@ -5707,29 +5880,29 @@ function Reader({
             </span>
             {isPdf
               ? Array.from({ length: pdfPageCount || activeDoc.pdfPageCount || 0 }, (_, i) => (
-                  <button
-                    className={i === safeChapterIndex ? "active" : ""}
-                    key={i + 1}
-                    onClick={() => goToPdfPage(i + 1)}
-                  >
-                    <span>{String(i + 1).padStart(2, "0")}</span>
-                    <PdfPageThumbnail item={activeDoc} token={token} pageNumber={i + 1} />
-                    Page {i + 1}
-                  </button>
-                ))
+                <button
+                  className={i === safeChapterIndex ? "active" : ""}
+                  key={i + 1}
+                  onClick={() => goToPdfPage(i + 1)}
+                >
+                  <span>{String(i + 1).padStart(2, "0")}</span>
+                  <PdfPageThumbnail item={activeDoc} token={token} pageNumber={i + 1} />
+                  Page {i + 1}
+                </button>
+              ))
               : chapters.map((ch: Chapter, i: number) => (
-                  <button
-                    className={i === safeChapterIndex ? "active" : ""}
-                    key={ch.id || i}
-                    onClick={() => {
-                      setCurrentChapterIndex(i);
-                      setHighlight(false);
-                    }}
-                  >
-                    <span>{String(ch.id || i + 1).padStart(2, "0")}</span>
-                    {ch.title}
-                  </button>
-                ))}
+                <button
+                  className={i === safeChapterIndex ? "active" : ""}
+                  key={ch.id || i}
+                  onClick={() => {
+                    setCurrentChapterIndex(i);
+                    setHighlight(false);
+                  }}
+                >
+                  <span>{String(ch.id || i + 1).padStart(2, "0")}</span>
+                  {ch.title}
+                </button>
+              ))}
           </aside>
         )}
         {isPdf && pdfViewMode === "canvas" ? (
@@ -6333,15 +6506,15 @@ async function extractPresentationText(file: File, format: "PPTX" | "XLSX"): Pro
   );
   const sharedStrings = archive["xl/sharedStrings.xml"]
     ? Array.from(
-        readXml(
-          strFromU8(archive["xl/sharedStrings.xml"]),
-          "XLSX shared strings",
-        ).getElementsByTagNameNS("*", "si"),
-      ).map((item) =>
-        Array.from(item.getElementsByTagNameNS("*", "t"))
-          .map((text) => text.textContent || "")
-          .join(""),
-      )
+      readXml(
+        strFromU8(archive["xl/sharedStrings.xml"]),
+        "XLSX shared strings",
+      ).getElementsByTagNameNS("*", "si"),
+    ).map((item) =>
+      Array.from(item.getElementsByTagNameNS("*", "t"))
+        .map((text) => text.textContent || "")
+        .join(""),
+    )
     : [];
   const sheets: string[] = [];
   for (const sheet of Array.from(workbook.getElementsByTagNameNS("*", "sheet"))) {
@@ -7303,8 +7476,8 @@ function PdfToolkitPage({
             padding: "16px",
             background:
               statusMessage.startsWith("Unable") ||
-              statusMessage.startsWith("Enter") ||
-              statusMessage.startsWith("Page ")
+                statusMessage.startsWith("Enter") ||
+                statusMessage.startsWith("Page ")
                 ? "#fef2f2"
                 : "#f8f8f8",
             borderRadius: 8,
@@ -7315,8 +7488,8 @@ function PdfToolkitPage({
             fontSize: 13,
             color:
               statusMessage.startsWith("Unable") ||
-              statusMessage.startsWith("Enter") ||
-              statusMessage.startsWith("Page ")
+                statusMessage.startsWith("Enter") ||
+                statusMessage.startsWith("Page ")
                 ? "#b42318"
                 : "#555",
           }}
@@ -8038,6 +8211,42 @@ type CollectionRecord = {
   item_count: number;
 };
 
+function getStoredLocalCollections(): CollectionRecord[] {
+  try {
+    const raw = localStorage.getItem("clio_collections") || localStorage.getItem("clio_local_collections");
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch { }
+  const defaults: CollectionRecord[] = [
+    { id: "col-reading-list", name: "Currently Reading", description: "Books in active progress", item_count: 0 },
+    { id: "col-favorites", name: "Favorites", description: "Essential titles and cherished references", item_count: 0 },
+    { id: "col-research", name: "Research & Studies", description: "Academic papers, textbooks, and documentation", item_count: 0 },
+  ];
+  try {
+    localStorage.setItem("clio_collections", JSON.stringify(defaults));
+  } catch { }
+  return defaults;
+}
+
+function getStoredCollectionBookIds(colId: string): string[] {
+  try {
+    const raw = localStorage.getItem(`clio_col_books_${colId}`);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed.map(String);
+    }
+  } catch { }
+  return [];
+}
+
+function saveStoredCollectionBookIds(colId: string, bookIds: string[]) {
+  try {
+    localStorage.setItem(`clio_col_books_${colId}`, JSON.stringify(bookIds));
+  } catch { }
+}
+
 function CollectionsPage({
   items,
   token,
@@ -8049,261 +8258,589 @@ function CollectionsPage({
   onSignIn: () => void;
   openReader: (d: LibraryItem) => void;
 }) {
-  const [collections, setCollections] = useState<CollectionRecord[]>([]);
-  const [selectedId, setSelectedId] = useState("");
-  const [collectionItems, setCollectionItems] = useState<
-    { id: string; title: string; author: string }[]
-  >([]);
-  const [name, setName] = useState("");
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [collections, setCollections] = useState<CollectionRecord[]>(() => getStoredLocalCollections());
+  const [selectedId, setSelectedId] = useState<string>(() => {
+    const list = getStoredLocalCollections();
+    return list[0]?.id || "";
+  });
+  const [collectionItemsMap, setCollectionItemsMap] = useState<Record<string, string[]>>(() => {
+    const map: Record<string, string[]> = {};
+    const cols = getStoredLocalCollections();
+    cols.forEach((col) => {
+      map[col.id] = getStoredCollectionBookIds(col.id);
+    });
+    return map;
+  });
 
-  const refresh = async () => {
-    if (!token) return;
-    if (token.startsWith("local-token-")) {
-      // Load from localStorage for offline / local workspace mode
-      try {
-        const saved = localStorage.getItem("clio_local_collections");
-        const parsed = saved ? JSON.parse(saved) : [];
-        setCollections(Array.isArray(parsed) ? parsed : []);
-      } catch {}
-      return;
-    }
-    try {
-      const data = await apiFetch("/collections", {}, token);
-      setCollections(data);
-      if (selectedId && !data.some((entry: CollectionRecord) => entry.id === selectedId)) {
-        setSelectedId("");
-        setCollectionItems([]);
-      }
-    } catch (e) {
-      setError((e as Error).message);
+  const [newColName, setNewColName] = useState("");
+  const [isCreatingCol, setIsCreatingCol] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editName, setEditName] = useState("");
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [modalSearch, setModalSearch] = useState("");
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+    setTimeout(() => setToastMessage(null), 3200);
+  };
+
+  const activeCollection = collections.find((c) => c.id === selectedId) || collections[0];
+
+  const activeBookIds = activeCollection ? (collectionItemsMap[activeCollection.id] || []) : [];
+  const activeBooks = useMemo(() => {
+    return items.filter((book) => activeBookIds.includes(book.id));
+  }, [items, activeBookIds]);
+
+  const filteredBooks = useMemo(() => {
+    if (!searchQuery.trim()) return activeBooks;
+    const q = searchQuery.toLowerCase();
+    return activeBooks.filter(
+      (b) => b.title.toLowerCase().includes(q) || (b.author || "").toLowerCase().includes(q)
+    );
+  }, [activeBooks, searchQuery]);
+
+  const modalFilteredItems = useMemo(() => {
+    if (!modalSearch.trim()) return items;
+    const q = modalSearch.toLowerCase();
+    return items.filter(
+      (b) => b.title.toLowerCase().includes(q) || (b.author || "").toLowerCase().includes(q)
+    );
+  }, [items, modalSearch]);
+
+  // Sync with API in background if logged in without blocking offline UI
+  useEffect(() => {
+    if (!token || token.startsWith("local-token-")) return;
+    let active = true;
+    apiFetch("/collections", {}, token)
+      .then((data) => {
+        if (!active || !Array.isArray(data) || data.length === 0) return;
+        setCollections(data);
+        localStorage.setItem("clio_collections", JSON.stringify(data));
+      })
+      .catch((err) => {
+        console.warn("Background collections sync fallback to local storage:", err?.message || err);
+      });
+    return () => {
+      active = false;
+    };
+  }, [token]);
+
+  useEffect(() => {
+    if (!token || !selectedId || token.startsWith("local-token-")) return;
+    let active = true;
+    apiFetch(`/collections/${selectedId}/items`, {}, token)
+      .then((itemsList) => {
+        if (!active || !Array.isArray(itemsList)) return;
+        const ids = itemsList.map((entry: any) => entry.id || entry.library_item_id).filter(Boolean);
+        if (ids.length > 0) {
+          setCollectionItemsMap((prev) => {
+            const merged = Array.from(new Set([...(prev[selectedId] || []), ...ids]));
+            const next = { ...prev, [selectedId]: merged };
+            saveStoredCollectionBookIds(selectedId, merged);
+            return next;
+          });
+        }
+      })
+      .catch((err) => {
+        console.warn("Background collection items sync fallback to local storage:", err?.message || err);
+      });
+    return () => {
+      active = false;
+    };
+  }, [token, selectedId]);
+
+  const handleCreateCollection = () => {
+    const trimmed = newColName.trim();
+    if (!trimmed) return;
+    const newCol: CollectionRecord = {
+      id: `col-${Date.now()}`,
+      name: trimmed,
+      description: "Custom reading collection",
+      item_count: 0,
+    };
+    const updated = [...collections, newCol];
+    setCollections(updated);
+    localStorage.setItem("clio_collections", JSON.stringify(updated));
+    setSelectedId(newCol.id);
+    setNewColName("");
+    setIsCreatingCol(false);
+    showToast(`✓ Created collection "${trimmed}"`);
+
+    if (token && !token.startsWith("local-token-")) {
+      apiFetch("/collections", { method: "POST", body: JSON.stringify({ name: trimmed }) }, token).catch(() => { });
     }
   };
 
-  useEffect(() => {
-    refresh();
-  }, [token]);
-  useEffect(() => {
-    if (!token || !selectedId) return;
-    apiFetch(`/collections/${selectedId}/items`, {}, token)
-      .then(setCollectionItems)
-      .catch((e) => setError((e as Error).message));
-  }, [token, selectedId]);
+  const handleRenameCollection = (colId: string) => {
+    const trimmed = editName.trim();
+    if (!trimmed) return;
+    const updated = collections.map((c) => (c.id === colId ? { ...c, name: trimmed } : c));
+    setCollections(updated);
+    localStorage.setItem("clio_collections", JSON.stringify(updated));
+    setEditingId(null);
+    setEditName("");
+    showToast(`✓ Renamed to "${trimmed}"`);
+
+    if (token && !token.startsWith("local-token-")) {
+      apiFetch(`/collections/${colId}`, { method: "PATCH", body: JSON.stringify({ name: trimmed }) }, token).catch(() => { });
+    }
+  };
+
+  const handleDeleteCollection = (colId: string) => {
+    const colToDelete = collections.find((c) => c.id === colId);
+    if (!window.confirm(`Delete collection "${colToDelete?.name || "this collection"}"? Books will remain safe in your library.`)) {
+      return;
+    }
+    const updated = collections.filter((c) => c.id !== colId);
+    setCollections(updated);
+    localStorage.setItem("clio_collections", JSON.stringify(updated));
+    localStorage.removeItem(`clio_col_books_${colId}`);
+    if (selectedId === colId) {
+      setSelectedId(updated[0]?.id || "");
+    }
+    showToast(`Collection removed`);
+
+    if (token && !token.startsWith("local-token-")) {
+      apiFetch(`/collections/${colId}`, { method: "DELETE" }, token).catch(() => { });
+    }
+  };
+
+  const toggleBookInActiveCollection = (bookId: string) => {
+    if (!activeCollection) return;
+    const currentIds = collectionItemsMap[activeCollection.id] || [];
+    const exists = currentIds.includes(bookId);
+    let nextIds: string[];
+    const bookObj = items.find((b) => b.id === bookId);
+
+    if (exists) {
+      nextIds = currentIds.filter((id) => id !== bookId);
+      showToast(`Removed "${bookObj?.title || "Book"}" from ${activeCollection.name}`);
+      if (token && !token.startsWith("local-token-")) {
+        apiFetch(`/collections/${activeCollection.id}/items/${bookId}`, { method: "DELETE" }, token).catch(() => { });
+      }
+    } else {
+      nextIds = [...currentIds, bookId];
+      showToast(`✓ Added "${bookObj?.title || "Book"}" to "${activeCollection.name}"`);
+      if (token && !token.startsWith("local-token-")) {
+        apiFetch(`/collections/${activeCollection.id}/items`, { method: "POST", body: JSON.stringify({ library_item_id: bookId }) }, token).catch(() => { });
+      }
+    }
+
+    setCollectionItemsMap((prev) => ({ ...prev, [activeCollection.id]: nextIds }));
+    saveStoredCollectionBookIds(activeCollection.id, nextIds);
+
+    setCollections((prev) => {
+      const next = prev.map((c) => (c.id === activeCollection.id ? { ...c, item_count: nextIds.length } : c));
+      localStorage.setItem("clio_collections", JSON.stringify(next));
+      return next;
+    });
+  };
 
   if (!token)
     return (
       <main className="page">
         <div className="page-heading">
-          <h1>Collections</h1>
-          <p>Organize your books and research.</p>
+          <div>
+            <span className="eyebrow">ORGANIZATION</span>
+            <h1>Collections</h1>
+            <p>Curate your library, track reading progress, and resume anytime.</p>
+          </div>
         </div>
         <AuthRequired onSignIn={onSignIn} />
       </main>
     );
 
-  const saveCollection = async () => {
-    if (!name.trim()) return;
-    setBusy(true);
-    setError("");
-    try {
-      if (token?.startsWith("local-token-")) {
-        // Local-only save
-        const updated = editingId
-          ? collections.map((c) => (c.id === editingId ? { ...c, name: name.trim() } : c))
-          : [
-              ...collections,
-              {
-                id: `local-col-${Date.now()}`,
-                name: name.trim(),
-                description: "",
-                item_count: 0,
-              },
-            ];
-        setCollections(updated);
-        localStorage.setItem("clio_local_collections", JSON.stringify(updated));
-        setName("");
-        setEditingId(null);
-      } else if (editingId) {
-        await apiFetch(
-          `/collections/${editingId}`,
-          { method: "PATCH", body: JSON.stringify({ name: name.trim() }) },
-          token,
-        );
-        setName("");
-        setEditingId(null);
-        await refresh();
-      } else {
-        await apiFetch(
-          "/collections",
-          { method: "POST", body: JSON.stringify({ name: name.trim() }) },
-          token,
-        );
-        setName("");
-        setEditingId(null);
-        await refresh();
-      }
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const deleteCollection = async (id: string) => {
-    try {
-      await apiFetch(`/collections/${id}`, { method: "DELETE" }, token);
-      if (selectedId === id) {
-        setSelectedId("");
-        setCollectionItems([]);
-      }
-      await refresh();
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  };
-
-  const addItem = async (itemId: string) => {
-    if (!selectedId) return;
-    try {
-      await apiFetch(
-        `/collections/${selectedId}/items`,
-        { method: "POST", body: JSON.stringify({ library_item_id: itemId }) },
-        token,
-      );
-      await refresh();
-      setCollectionItems(await apiFetch(`/collections/${selectedId}/items`, {}, token));
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  };
-
-  const removeItem = async (itemId: string) => {
-    try {
-      await apiFetch(`/collections/${selectedId}/items/${itemId}`, { method: "DELETE" }, token);
-      await refresh();
-      setCollectionItems((current) => current.filter((entry) => entry.id !== itemId));
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  };
-
   return (
-    <main className="page">
-      <div className="page-heading">
+    <main className="page collections-page">
+      <div className="page-heading collections-heading">
         <div>
           <span className="eyebrow">ORGANIZATION</span>
           <h1>Collections</h1>
-          <p>Collections are saved to your MongoDB account.</p>
+          <p>Curate custom reading lists, organize research, and resume reading right where you stopped.</p>
         </div>
-      </div>
-      <div className="collection-form">
-        <input
-          placeholder={editingId ? "Rename collection..." : "New collection title..."}
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-        />
-        <button className="primary" disabled={busy || !name.trim()} onClick={saveCollection}>
-          <Plus size={15} /> {editingId ? "Save" : "Add Collection"}
-        </button>
-        {editingId && (
+        <div className="collections-top-actions">
           <button
             className="secondary"
-            onClick={() => {
-              setEditingId(null);
-              setName("");
-            }}
+            onClick={() => setIsCreatingCol((prev) => !prev)}
+            title="Create a new collection"
           >
+            <FolderPlus size={16} />
+            <span>New Collection</span>
+          </button>
+        </div>
+      </div>
+
+      {isCreatingCol && (
+        <div className="collection-create-bar">
+          <input
+            type="text"
+            placeholder="Collection name (e.g. Design Systems, Machine Learning, Up Next)..."
+            value={newColName}
+            onChange={(e) => setNewColName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") handleCreateCollection();
+              if (e.key === "Escape") setIsCreatingCol(false);
+            }}
+            autoFocus
+          />
+          <button
+            className="primary"
+            disabled={!newColName.trim()}
+            onClick={handleCreateCollection}
+          >
+            <Plus size={15} /> Create
+          </button>
+          <button className="secondary" onClick={() => setIsCreatingCol(false)}>
             Cancel
           </button>
-        )}
-      </div>
-      {error && (
-        <p role="alert" style={{ color: "#b42318" }}>
-          {error}
-        </p>
+        </div>
       )}
-      {collections.length === 0 && <p>No collections yet. Create one to get started.</p>}
-      <div
-        className="collections-grid"
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fill, minmax(270px, 1fr))",
-          gap: 16,
-        }}
-      >
-        {collections.map((collection) => (
-          <section
-            key={collection.id}
-            className="settings-section-card"
-            style={{ marginBottom: 0 }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <Folder size={20} />
-              <button className="secondary" onClick={() => setSelectedId(collection.id)}>
-                {collection.name}
-              </button>
-              <span style={{ marginLeft: "auto" }}>{collection.item_count} items</span>
+
+      {/* Collection Selection Tabs */}
+      <div className="collections-tabs-bar" role="tablist" aria-label="Collections list">
+        {collections.map((col) => {
+          const isSelected = col.id === activeCollection?.id;
+          const count = (collectionItemsMap[col.id] || []).length;
+          return (
+            <button
+              key={col.id}
+              role="tab"
+              aria-selected={isSelected}
+              className={`collection-tab-pill ${isSelected ? "active" : ""}`}
+              onClick={() => {
+                setSelectedId(col.id);
+                setEditingId(null);
+                setSearchQuery("");
+              }}
+            >
+              <Folder size={15} />
+              <span className="tab-pill-name">{col.name}</span>
+              <span className="tab-pill-count">{count}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Active Collection View */}
+      {activeCollection ? (
+        <section className="collection-active-view">
+          <div className="collection-hero-card">
+            <div className="collection-hero-details">
+              {editingId === activeCollection.id ? (
+                <div className="collection-rename-form">
+                  <input
+                    type="text"
+                    value={editName}
+                    onChange={(e) => setEditName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") handleRenameCollection(activeCollection.id);
+                      if (e.key === "Escape") setEditingId(null);
+                    }}
+                    autoFocus
+                  />
+                  <button className="primary" onClick={() => handleRenameCollection(activeCollection.id)}>
+                    Save
+                  </button>
+                  <button className="secondary" onClick={() => setEditingId(null)}>
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div className="collection-hero-title-row">
+                    <div className="collection-hero-title">
+                      <Folder size={22} />
+                      <h2>{activeCollection.name}</h2>
+                    </div>
+                    <div className="collection-hero-actions">
+                      <button
+                        className="secondary collection-action-btn"
+                        onClick={() => {
+                          setEditingId(activeCollection.id);
+                          setEditName(activeCollection.name);
+                        }}
+                        title="Rename collection"
+                      >
+                        <Edit3 size={14} />
+                        <span>Rename</span>
+                      </button>
+                      <button
+                        className="secondary collection-action-btn delete-btn"
+                        onClick={() => handleDeleteCollection(activeCollection.id)}
+                        title="Delete collection"
+                      >
+                        <Trash2 size={14} />
+                        <span>Delete</span>
+                      </button>
+                    </div>
+                  </div>
+                  <p className="collection-hero-desc">
+                    {activeCollection.description || "Custom reading collection"} · {activeBooks.length} {activeBooks.length === 1 ? "book" : "books"}
+                  </p>
+                </>
+              )}
             </div>
-            <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+
+            <div className="collection-hero-cta">
               <button
-                className="secondary"
+                className="primary collection-add-books-trigger"
                 onClick={() => {
-                  setEditingId(collection.id);
-                  setName(collection.name);
+                  setModalSearch("");
+                  setShowAddModal(true);
                 }}
               >
-                Rename
-              </button>
-              <button className="secondary" onClick={() => deleteCollection(collection.id)}>
-                <Trash2 size={14} /> Delete
+                <Plus size={16} />
+                <span>Add Books to Collection</span>
               </button>
             </div>
-            {selectedId === collection.id && (
-              <div style={{ marginTop: 14 }}>
-                <select
-                  aria-label="Add book to collection"
-                  defaultValue=""
-                  onChange={(e) => {
-                    if (e.target.value) addItem(e.target.value);
-                  }}
-                >
-                  <option value="">Add an item…</option>
-                  {items.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.title}
-                    </option>
-                  ))}
-                </select>
-                {collectionItems.map((item) => (
-                  <div
-                    key={item.id}
-                    style={{ display: "flex", justifyContent: "space-between", marginTop: 8 }}
+          </div>
+
+          {/* Collection Books Section */}
+          <div className="collection-books-section">
+            <div className="collection-books-toolbar">
+              <div className="collection-search-wrap">
+                <Search size={15} />
+                <input
+                  type="search"
+                  placeholder={`Search inside ${activeCollection.name}...`}
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                />
+                {searchQuery && (
+                  <button onClick={() => setSearchQuery("")} aria-label="Clear filter">
+                    <X size={13} />
+                  </button>
+                )}
+              </div>
+
+              <span className="collection-books-count">
+                Showing {filteredBooks.length} of {activeBooks.length} {activeBooks.length === 1 ? "book" : "books"}
+              </span>
+            </div>
+
+            {filteredBooks.length === 0 ? (
+              <div className="collection-empty-box">
+                <div className="collection-empty-icon">
+                  <FolderPlus size={36} />
+                </div>
+                <h3>{activeBooks.length === 0 ? "This collection is empty" : "No matching books found"}</h3>
+                <p>
+                  {activeBooks.length === 0
+                    ? `Add books from your library to "${activeCollection.name}" so you can organize your reading list and resume anytime.`
+                    : "Try searching with a different title or author query."}
+                </p>
+                {activeBooks.length === 0 && (
+                  <button
+                    className="primary"
+                    onClick={() => {
+                      setModalSearch("");
+                      setShowAddModal(true);
+                    }}
                   >
-                    <button
-                      className="secondary"
-                      onClick={() => {
-                        const match = items.find((entry) => entry.id === item.id);
-                        if (match) openReader(match);
-                      }}
-                    >
-                      {item.title}
-                    </button>
-                    <button
-                      className="secondary"
-                      aria-label={`Remove ${item.title}`}
-                      onClick={() => removeItem(item.id)}
-                    >
-                      <X size={14} />
-                    </button>
-                  </div>
-                ))}
+                    <Plus size={16} /> Add Books from Library
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="collection-books-grid">
+                {filteredBooks.map((book) => {
+                  const pos = getReaderPosition(book.id);
+                  const progress = getLibraryProgress(book);
+                  const hasStarted = progress > 0 || (pos && pos.page > 1);
+                  const isCompleted = progress >= 100;
+                  const pageLabel =
+                    pos?.page && pos.page > 1
+                      ? `Page ${pos.page}${book.pdfPageCount ? ` of ${book.pdfPageCount}` : ""}`
+                      : book.pdfPageCount
+                        ? `${book.pdfPageCount} pages`
+                        : "Unread";
+
+                  return (
+                    <article key={book.id} className="collection-book-card">
+                      <div className="collection-book-thumb" style={{ background: book.tone || "#171717" }}>
+                        <span className="thumb-type">{book.type || "DOC"}</span>
+                        <span className="thumb-mark">{book.mark || book.title.slice(0, 3).toUpperCase()}</span>
+                      </div>
+
+                      <div className="collection-book-body">
+                        <div className="collection-book-heading">
+                          <h3 className="collection-book-title" title={book.title}>
+                            {book.title}
+                          </h3>
+                          <button
+                            className="icon-btn collection-book-remove"
+                            onClick={() => toggleBookInActiveCollection(book.id)}
+                            title={`Remove "${book.title}" from this collection`}
+                            aria-label={`Remove ${book.title}`}
+                          >
+                            <X size={14} />
+                          </button>
+                        </div>
+                        <p className="collection-book-author">{book.author || "Unknown author"}</p>
+
+                        <div className="collection-progress-section">
+                          <div className="collection-progress-bar" role="progressbar" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}>
+                            <div
+                              className="collection-progress-fill"
+                              style={{ width: `${Math.min(100, Math.max(0, progress))}%` }}
+                            />
+                          </div>
+                          <div className="collection-progress-row">
+                            <span className="collection-page-tag">
+                              {isCompleted ? "✓ Completed" : hasStarted ? `📍 Resume ${pageLabel}` : "📖 Ready to read"}
+                            </span>
+                            <span className="collection-percent-tag">{progress}%</span>
+                          </div>
+                        </div>
+
+                        <div className="collection-book-footer">
+                          <button
+                            className="primary collection-continue-btn"
+                            onClick={() => openReader(book)}
+                            title={`Continue reading "${book.title}" from where you stopped`}
+                          >
+                            <BookOpen size={15} />
+                            <span>
+                              {isCompleted
+                                ? "Read Again"
+                                : hasStarted
+                                  ? `Continue (${pageLabel})`
+                                  : "Start Reading"}
+                            </span>
+                            <ArrowRight size={14} />
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
               </div>
             )}
-          </section>
-        ))}
-      </div>
+          </div>
+        </section>
+      ) : (
+        <div className="collection-empty-box">
+          <FolderPlus size={36} />
+          <h3>No collections yet</h3>
+          <p>Create your first collection to organize books and track reading progress.</p>
+          <button className="primary" onClick={() => setIsCreatingCol(true)}>
+            <Plus size={16} /> New Collection
+          </button>
+        </div>
+      )}
+
+      {/* Add Books to Collection Modal */}
+      {showAddModal && (
+        <div
+          className="overlay collection-modal-overlay"
+          role="presentation"
+          onClick={() => setShowAddModal(false)}
+        >
+          <div
+            className="modal collection-add-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="add-books-modal-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-head">
+              <div>
+                <span className="eyebrow">COLLECTION CURATOR</span>
+                <h2 id="add-books-modal-title">Add books to "{activeCollection?.name}"</h2>
+                <p className="modal-subtitle">
+                  Select books from your library to add or remove from this collection.
+                </p>
+              </div>
+              <button onClick={() => setShowAddModal(false)} aria-label="Close modal">
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="collection-modal-search">
+              <Search size={16} />
+              <input
+                type="search"
+                placeholder="Search library by title or author..."
+                value={modalSearch}
+                onChange={(e) => setModalSearch(e.target.value)}
+                autoFocus
+              />
+              {modalSearch && (
+                <button onClick={() => setModalSearch("")} aria-label="Clear search">
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+
+            <div className="collection-modal-list">
+              {modalFilteredItems.length === 0 ? (
+                <div className="collection-modal-empty">
+                  <p>No matching books found in your library.</p>
+                </div>
+              ) : (
+                modalFilteredItems.map((book) => {
+                  const inCol = activeBookIds.includes(book.id);
+                  const progress = getLibraryProgress(book);
+                  const pos = getReaderPosition(book.id);
+                  const resumeLabel = pos?.page && pos.page > 1 ? `Page ${pos.page}` : `${progress}%`;
+
+                  return (
+                    <div
+                      key={book.id}
+                      className={`collection-modal-row ${inCol ? "in-col" : ""}`}
+                    >
+                      <div className="collection-row-thumb" style={{ background: book.tone || "#171717" }}>
+                        <span>{book.type || "DOC"}</span>
+                      </div>
+                      <div className="collection-row-info">
+                        <b>{book.title}</b>
+                        <small>{book.author || "Unknown author"}</small>
+                        <span className="collection-row-meta">
+                          {progress > 0 ? `📍 Resumes at ${resumeLabel}` : "Unread"} · {book.fileSize || "Document"}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className={inCol ? "secondary collection-toggle-btn added" : "primary collection-toggle-btn"}
+                        onClick={() => toggleBookInActiveCollection(book.id)}
+                        title={inCol ? "Click to remove from collection" : "Click to add to collection"}
+                      >
+                        {inCol ? (
+                          <>
+                            <Check size={14} /> In collection
+                          </>
+                        ) : (
+                          <>
+                            <Plus size={14} /> Add
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="modal-actions collection-modal-actions">
+              <span className="collection-modal-status">
+                {activeBookIds.length} {activeBookIds.length === 1 ? "book" : "books"} currently in "{activeCollection?.name}"
+              </span>
+              <button className="primary" onClick={() => setShowAddModal(false)}>
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {toastMessage && (
+        <div className="clio-toast">
+          <Check size={16} color="#4ade80" />
+          <span>{toastMessage}</span>
+        </div>
+      )}
     </main>
   );
 }
@@ -8907,10 +9444,10 @@ function KnowledgeGraphPage({
             editingEdgeId
               ? { relationship_type: relationship }
               : {
-                  source_node_id: edgeSource,
-                  target_node_id: edgeTarget,
-                  relationship_type: relationship,
-                },
+                source_node_id: edgeSource,
+                target_node_id: edgeTarget,
+                relationship_type: relationship,
+              },
           ),
         },
         token,
@@ -10062,19 +10599,17 @@ function ImportModal({
             }
           } catch (collectionError) {
             setImportWarning(
-              `The file was saved, but CLIO could not add it to the detected "${collectionName}" collection: ${
-                collectionError instanceof Error
-                  ? collectionError.message
-                  : "collection sync failed."
+              `The file was saved, but CLIO could not add it to the detected "${collectionName}" collection: ${collectionError instanceof Error
+                ? collectionError.message
+                : "collection sync failed."
               }`,
             );
           }
         } catch (uploadError) {
           setImportWarning(
-            `Cloud sync failed, but the file will still be saved locally: ${
-              uploadError instanceof Error
-                ? uploadError.message
-                : "Unable to reach the library service."
+            `Cloud sync failed, but the file will still be saved locally: ${uploadError instanceof Error
+              ? uploadError.message
+              : "Unable to reach the library service."
             }`,
           );
         }
@@ -10408,9 +10943,9 @@ function SearchOverlay({
         const excerpt =
           contentIndex >= 0
             ? documentText
-                .slice(Math.max(0, contentIndex - 55), contentIndex + normalizedQuery.length + 95)
-                .replace(/\s+/g, " ")
-                .trim()
+              .slice(Math.max(0, contentIndex - 55), contentIndex + normalizedQuery.length + 95)
+              .replace(/\s+/g, " ")
+              .trim()
             : "";
         return { item, matches, excerpt };
       })
@@ -10645,14 +11180,16 @@ const secondaryNavItems: { name: Page; icon: any }[] = [
 function App() {
   const [isDarkMode, setIsDarkMode] = useState(() => {
     try {
-      const dark = localStorage.getItem("clio_theme") !== "light";
+      const saved = localStorage.getItem("clio_theme");
+      // Default to light mode if no preference has ever been saved
+      const dark = saved === "dark";
       document.documentElement.classList.toggle("dark", dark);
       document.body.classList.toggle("dark", dark);
       return dark;
     } catch {
-      document.documentElement.classList.add("dark");
-      document.body.classList.add("dark");
-      return true;
+      document.documentElement.classList.remove("dark");
+      document.body.classList.remove("dark");
+      return false;
     }
   });
 
@@ -10690,11 +11227,11 @@ function App() {
       const channels: [number, number, number, number] =
         parsedChannels && parsedChannels.length >= 3
           ? [
-              parsedChannels[0] ?? 255,
-              parsedChannels[1] ?? 255,
-              parsedChannels[2] ?? 255,
-              parsedChannels[3] ?? 1,
-            ]
+            parsedChannels[0] ?? 255,
+            parsedChannels[1] ?? 255,
+            parsedChannels[2] ?? 255,
+            parsedChannels[3] ?? 1,
+          ]
           : [255, 255, 255, 1];
       const [red, green, blue, alpha] = channels;
       const composite = (channel: number) => Math.round(channel * alpha + 255 * (1 - alpha));
@@ -10749,59 +11286,21 @@ function App() {
   }, []);
 
   // Auth state
-  const [token, setToken] = useState<string | null>(() => localStorage.getItem("clio_token"));
-  const [user, setUser] = useState<User | null>(() => {
-    try {
-      const u = localStorage.getItem("clio_user");
-      return u ? JSON.parse(u) : null;
-    } catch {
-      return null;
-    }
-  });
+  const [token, setToken] = useState<string | null>(() => getStoredAuthToken());
+  const [user, setUser] = useState<User | null>(() => getStoredAuthUser());
   const [showAuth, setShowAuth] = useState(false);
 
   useEffect(() => {
     const syncUserFromStorage = () => {
-      try {
-        const stored = localStorage.getItem("clio_user");
-        const parsed: unknown = stored ? JSON.parse(stored) : null;
-        if (
-          typeof parsed === "object" &&
-          parsed !== null &&
-          "id" in parsed &&
-          typeof parsed.id === "string" &&
-          "email" in parsed &&
-          typeof parsed.email === "string"
-        ) {
-          setUser({
-            id: parsed.id,
-            email: parsed.email,
-            full_name:
-              "full_name" in parsed && typeof parsed.full_name === "string"
-                ? parsed.full_name
-                : undefined,
-            username:
-              "username" in parsed && typeof parsed.username === "string"
-                ? parsed.username
-                : undefined,
-            avatar_url:
-              "avatar_url" in parsed && typeof parsed.avatar_url === "string"
-                ? parsed.avatar_url
-                : undefined,
-          });
-        } else {
-          setUser(null);
-        }
-      } catch (error) {
-        console.warn("Unable to synchronize the stored CLIO user:", error);
-        setUser(null);
-      }
+      const u = getStoredAuthUser();
+      setUser(u);
     };
 
     const handleStorage = (event: StorageEvent) => {
-      if (event.key === null || event.key === "clio_token") {
-        setToken(event.key === null ? null : event.newValue);
-        if (event.key === null || !event.newValue) {
+      if (event.key === null || event.key === "clio_token" || event.key === "clio_save_login") {
+        const nextToken = getStoredAuthToken();
+        setToken(nextToken);
+        if (!nextToken) {
           setUser(null);
         } else {
           syncUserFromStorage();
@@ -10887,8 +11386,8 @@ function App() {
         const parsed = saved ? JSON.parse(saved) : [];
         localItems = Array.isArray(parsed)
           ? parsed.filter(
-              (item: LibraryItem) => typeof item?.id === "string" && item.id.startsWith("local-"),
-            )
+            (item: LibraryItem) => typeof item?.id === "string" && item.id.startsWith("local-"),
+          )
           : [];
       } catch (error) {
         console.warn("Unable to restore locally saved library items:", error);
@@ -11000,20 +11499,17 @@ function App() {
   }, [token]);
 
   // Auth handlers
-  const handleAuth = (tok: string, u: User, refreshToken?: string) => {
+  const handleAuth = (tok: string, u: User, refreshToken?: string, saveLogin?: boolean) => {
     setToken(tok);
     setUser(u);
-    localStorage.setItem("clio_token", tok);
-    if (refreshToken) {
-      localStorage.setItem("clio_refresh_token", refreshToken);
-    }
-    localStorage.setItem("clio_user", JSON.stringify(u));
+    persistAuthSession(tok, u, refreshToken, saveLogin);
     setShowAuth(false);
     const isLocal = tok.startsWith("local-token-");
+    const isSaved = isLoginSavedOnDevice();
     showToast(
       isLocal
-        ? `✓ Signed in locally (Offline mode) as ${u.full_name || u.email}`
-        : `✓ Login confirmed: Connected to database as ${u.full_name || u.email}`,
+        ? `✓ Signed in locally (${isSaved ? "Saved" : "Session only"}) as ${u.full_name || u.email} · All amenities linked`
+        : `✓ Login confirmed: Connected to database as ${u.full_name || u.email} · All amenities linked`,
     );
     fetchLibrary(tok);
   };
@@ -11035,15 +11531,14 @@ function App() {
             avatar_url: profile.profile_image || profile.avatar_url,
           };
           setUser(verifiedUser);
-          localStorage.setItem("clio_user", JSON.stringify(verifiedUser));
+          updateStoredUser(verifiedUser);
         }
       })
       .catch((err) => {
         // If 401 and refresh also failed, session has truly expired
         if (active && /401|unauthorized|invalid/i.test(err?.message || "")) {
           console.warn("Session expired or invalid:", err.message);
-          localStorage.removeItem("clio_token");
-          localStorage.removeItem("clio_refresh_token");
+          clearAuthSession();
           setToken(null);
           setUser(null);
           showToast("Session expired. Please sign in again.");
@@ -11063,14 +11558,12 @@ function App() {
   }, []);
 
   const handleSignOut = () => {
+    clearAuthSession();
     setToken(null);
     setUser(null);
-    localStorage.removeItem("clio_token");
-    localStorage.removeItem("clio_refresh_token");
-    localStorage.removeItem("clio_user");
     localStorage.removeItem("clio_local_library");
     setItems([]);
-    showToast("Signed out");
+    showToast("Signed out. Sign in required to enter.");
   };
 
   // Import handler
@@ -11106,7 +11599,7 @@ function App() {
         return updated;
       });
       if (token && !id.startsWith("local-")) {
-        apiFetch(`/library/${id}`, { method: "DELETE" }, token).catch(() => {});
+        apiFetch(`/library/${id}`, { method: "DELETE" }, token).catch(() => { });
       }
       showToast("Item deleted");
     },
@@ -11125,7 +11618,7 @@ function App() {
             zoom: 1,
           }),
         );
-      } catch {}
+      } catch { }
     }
     setActiveBook(doc || null);
     setReader(true);
@@ -11328,7 +11821,7 @@ function App() {
           user={user}
           onUserUpdate={(u) => {
             setUser(u);
-            localStorage.setItem("clio_user", JSON.stringify(u));
+            updateStoredUser(u);
           }}
           onSignIn={() => setShowAuth(true)}
           onSignOut={handleSignOut}
@@ -11526,22 +12019,31 @@ function App() {
             <i />
           </button>
           {user ? (
-            <button
-              className="avatar"
-              title={`${user.full_name || user.email} — Profile & Account`}
-              onClick={() => go("Profile")}
-              style={{ overflow: "hidden", padding: 0 }}
-            >
-              {user.avatar_url ? (
-                <img
-                  src={user.avatar_url}
-                  alt={user.full_name || user.email}
-                  style={{ width: "100%", height: "100%", objectFit: "cover" }}
-                />
-              ) : (
-                initials(user.full_name || user.email)
-              )}
-            </button>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <div
+                className="topbar-amenities-linked"
+                title="All platform amenities (Study Workspace, AI Mind Map, Citation Checker, LaTeX & PDF Viewer, Kaggle Integration, Interactive 3D Library, Reading Memory, Collections) are connected to your account."
+              >
+                <span className="amenities-linked-dot" />
+                <span className="amenities-linked-text">Amenities Linked</span>
+              </div>
+              <button
+                className="avatar"
+                title={`${user.full_name || user.email} — Profile & Account (All amenities linked)`}
+                onClick={() => go("Profile")}
+                style={{ overflow: "hidden", padding: 0 }}
+              >
+                {user.avatar_url ? (
+                  <img
+                    src={user.avatar_url}
+                    alt={user.full_name || user.email}
+                    style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                  />
+                ) : (
+                  initials(user.full_name || user.email)
+                )}
+              </button>
+            </div>
           ) : (
             <button
               className="sign-in-button"
@@ -11567,15 +12069,17 @@ function App() {
 
       {content}
 
-      <button
-        className="floating-ai-button"
-        onClick={() => go("Ask Your Library")}
-        aria-label="Open Ask AI"
-        title="Ask AI about your library"
-      >
-        <Sparkles size={22} />
-        <span>AI</span>
-      </button>
+      {page !== "Ask Your Library" && page !== "AI Mind Map" && (
+        <button
+          className="floating-ai-button"
+          onClick={() => go("Ask Your Library")}
+          aria-label="Open Ask AI"
+          title="Ask AI about your library"
+        >
+          <Sparkles size={22} />
+          <span>AI</span>
+        </button>
+      )}
 
       {/* Bottom navigation bar removed in favor of top hamburger drawer */}
 
@@ -11752,7 +12256,15 @@ function App() {
         />
       )}
 
-      {showAuth && <AuthModal onAuth={handleAuth} close={() => setShowAuth(false)} />}
+      {(!token || showAuth) && (
+        <AuthModal
+          onAuth={handleAuth}
+          close={token ? () => setShowAuth(false) : undefined}
+          isGate={!token}
+          isDarkMode={isDarkMode}
+          onToggleTheme={() => setIsDarkMode((d) => !d)}
+        />
+      )}
 
       {toastMessage && (
         <div className="clio-toast">

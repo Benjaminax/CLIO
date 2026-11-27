@@ -1,13 +1,20 @@
 <!doctype html>
-<html lang="<!-- figma:lang -->" class="dark">
+<html lang="<!-- figma:lang -->">
   <head>
     <!-- figma:head-start -->
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <script>
       try {
-        if (localStorage.getItem("clio_theme") === "light") {
+        // Default is light mode — only apply dark if explicitly saved as "dark"
+        if (localStorage.getItem("clio_theme") === "dark") {
+          document.documentElement.classList.add("dark");
+        } else {
           document.documentElement.classList.remove("dark");
+          // On first launch (no saved preference), lock to light mode
+          if (!localStorage.getItem("clio_theme")) {
+            localStorage.setItem("clio_theme", "light");
+          }
         }
       } catch {}
     </script>

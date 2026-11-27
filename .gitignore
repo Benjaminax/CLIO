@@ -45,3 +45,7 @@ android/app/build/
 android/.gradle/
 .gradle/
 
+
+clio-debug.apk
+*.apk
+
