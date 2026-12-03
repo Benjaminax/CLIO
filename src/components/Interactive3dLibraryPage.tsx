@@ -29,6 +29,7 @@ export interface BookItem {
   isBookmarked: boolean;
   isFavorite: boolean;
   content?: string;
+  chapters?: any[];
 }
 
 const DEFAULT_BOOKS: BookItem[] = [
@@ -99,6 +100,7 @@ const DEFAULT_BOOKS: BookItem[] = [
 ];
 
 interface Interactive3dLibraryPageProps {
+  items?: any[];
   token?: string | null;
   user?: any;
   apiFetch?: FeatureApiFetch;
@@ -107,10 +109,43 @@ interface Interactive3dLibraryPageProps {
 }
 
 export function Interactive3dLibraryPage({
+  items,
   onOpenBook,
 }: Interactive3dLibraryPageProps) {
-  const [books, setBooks] = useState<BookItem[]>(DEFAULT_BOOKS);
-  const [selectedBookId, setSelectedBookId] = useState<string>("book-1");
+  const books: BookItem[] = useMemo(() => {
+    if (items && Array.isArray(items) && items.length > 0) {
+      return items.map((item, idx) => ({
+        id: item.id,
+        title: item.title,
+        author: item.author || "CLIO Library",
+        category: item.type || "Document",
+        type: item.type || "PDF",
+        description: item.description || item.content?.slice(0, 200) || "Document in your library.",
+        pages: item.pdfPageCount || item.chapters?.length || (item.content ? Math.ceil(item.content.length / 400) : 20),
+        publisher: "CLIO Library",
+        year: 2026,
+        coverTone: (item.tone as any) || (idx % 2 === 0 ? "soft" : "dark"),
+        progressPercent: item.progress || 0,
+        lastPageRead: 1,
+        isBookmarked: false,
+        isFavorite: false,
+        content: item.content,
+        chapters: item.chapters,
+      }));
+    }
+    return DEFAULT_BOOKS;
+  }, [items]);
+
+  const [selectedBookId, setSelectedBookId] = useState<string>(() => books[0]?.id || "");
+
+  React.useEffect(() => {
+    if (books.length > 0) {
+      if (!selectedBookId || !books.some((b) => b.id === selectedBookId)) {
+        setSelectedBookId(books[0].id);
+      }
+    }
+  }, [books, selectedBookId]);
+
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("All");
   const [filterStatus, setFilterStatus] = useState<"all" | "reading" | "favorites" | "bookmarked">("all");
@@ -121,7 +156,7 @@ export function Interactive3dLibraryPage({
   const dragStart = useRef({ x: 0, y: 0, rotY: 0, rotX: 0 });
 
   const activeBook = useMemo(
-    () => books.find((b) => b.id === selectedBookId) || books[0] || DEFAULT_BOOKS[0],
+    () => books.find((b) => b.id === selectedBookId) || books[0],
     [books, selectedBookId]
   );
 
@@ -216,15 +251,25 @@ export function Interactive3dLibraryPage({
         {/* Left 2 Columns: Interactive 3D Showcase */}
         <div className="lg:col-span-2 rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-950 p-6 flex flex-col items-center justify-between min-h-[460px] relative overflow-hidden shadow-sm select-none">
           {/* Top Controls Overlay */}
-          <div className="w-full flex items-center justify-between text-xs text-neutral-600 dark:text-neutral-300 z-10">
-            <div className="flex items-center gap-2">
+          <div className="w-full flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-600 dark:text-neutral-300 z-10">
+            <div className="flex items-center gap-2 flex-wrap">
               <Compass className="w-4 h-4 text-neutral-700 dark:text-neutral-300" />
               <span className="font-semibold text-neutral-900 dark:text-neutral-100">
                 3D Spatial Orbit Viewer
               </span>
-              <span className="text-[10px] bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 px-2 py-0.5 rounded text-neutral-600 dark:text-neutral-400 font-medium">
-                Drag to Rotate 360°
-              </span>
+              {books.length > 0 && (
+                <select
+                  value={selectedBookId}
+                  onChange={(e) => setSelectedBookId(e.target.value)}
+                  className="px-2.5 py-1 rounded-lg bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-neutral-900 dark:text-neutral-100 text-xs font-semibold focus:outline-none cursor-pointer"
+                >
+                  {books.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      📖 {b.title.slice(0, 32)} ({b.author})
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
 
             <button
@@ -245,6 +290,8 @@ export function Interactive3dLibraryPage({
               author={activeBook.author}
               description={activeBook.description}
               pagesCount={activeBook.pages}
+              chapters={activeBook?.chapters}
+              content={activeBook?.content}
               coverTone={activeBook.coverTone}
               onOpenReader={() => onOpenBook && onOpenBook(activeBook)}
             />

@@ -3736,7 +3736,6 @@ function AskPage({
       return;
     }
     if (token.startsWith("local-token-")) {
-      // Offline: do a simple keyword search across local library items instead
       const lowerQ = q.toLowerCase();
       const matches = items.filter(
         (item) =>
@@ -3752,22 +3751,27 @@ function AskPage({
       );
       setInput("");
       setError(null);
-      const userMsg: ChatMessage = { role: "user", content: q, timestamp: new Date() };
-      const aiReply: ChatMessage = {
-        role: "assistant",
-        content:
-          matches.length > 0
-            ? `Found ${matches.length} item${matches.length === 1 ? "" : "s"} in your local library matching "${q}":\n\n` +
-            matches
-              .slice(0, 5)
-              .map((item) => `• **${item.title}** (${item.type})${item.author ? ` by ${item.author}` : ""}`)
-              .join("\n") +
-            (matches.length > 5 ? `\n…and ${matches.length - 5} more.` : "") +
-            "\n\n> _Connect to the backend to use full CLIO Intelligence AI features._"
-            : `No items in your local library match "${q}".\n\n> _CLIO Intelligence AI features require a backend connection. You are currently in local workspace mode._`,
-        timestamp: new Date(),
-      };
-      setMessages((prev) => [...prev, userMsg, aiReply]);
+      setMessages((prev) => [
+        ...prev,
+        { role: "user", content: q, timestamp: new Date() },
+        {
+          role: "assistant",
+          content:
+            matches.length > 0
+              ? `Found ${matches.length} item${matches.length === 1 ? "" : "s"} in your local library matching "${q}":\n\n` +
+                matches
+                  .slice(0, 5)
+                  .map(
+                    (item) =>
+                      `• **${item.title}** (${item.type})${item.author ? ` by ${item.author}` : ""}`,
+                  )
+                  .join("\n") +
+                (matches.length > 5 ? `\n…and ${matches.length - 5} more.` : "") +
+                "\n\n> _Connect to the backend to use full CLIO Intelligence AI features._"
+              : `No items in your local library match "${q}".\n\n> _CLIO Intelligence AI features require a backend connection. You are currently in local workspace mode._`,
+          timestamp: new Date(),
+        },
+      ]);
       return;
     }
 
@@ -3805,48 +3809,14 @@ function AskPage({
           ...prev,
         ]);
       }
-    } catch (err: any) {
-      const message = String(err?.message || "");
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Failed to get AI response.";
       if (/not authenticated|invalid or expired token|unauthorized/i.test(message)) {
         clearAuthSession();
         setError("Your session expired. Please sign in again to use CLIO Intelligence.");
         onAuthRequired();
       } else {
-        const lowerQ = q.toLowerCase();
-        const matches = items.filter(
-          (item) =>
-            item.title.toLowerCase().includes(lowerQ) ||
-            (item.author || "").toLowerCase().includes(lowerQ) ||
-            (item.content || "").toLowerCase().includes(lowerQ) ||
-            (Array.isArray(item.chapters) &&
-              item.chapters.some(
-                (ch: any) =>
-                  (ch.title || "").toLowerCase().includes(lowerQ) ||
-                  (ch.lead || "").toLowerCase().includes(lowerQ),
-              )),
-        );
-        if (matches.length > 0) {
-          const fallbackReply: ChatMessage = {
-            role: "assistant",
-            content:
-              `### Results for "${q}"\n\n` +
-              `*Live AI backend was momentarily delayed. Found relevant materials across your library:*\n\n` +
-              matches
-                .slice(0, 5)
-                .map(
-                  (item) =>
-                    `• **${item.title}** (${item.type})${item.author ? ` — *${item.author}*` : ""}\n` +
-                    (item.content ? `  > ${item.content.slice(0, 160)}…\n` : ""),
-                )
-                .join("\n"),
-            citations: matches.slice(0, 3).map((m) => ({ title: m.title, chunk: m.content?.slice(0, 80) || "" })),
-            timestamp: new Date(),
-          };
-          setMessages((prev) => [...prev, fallbackReply]);
-          setError(null);
-        } else {
-          setError(message || "Failed to get AI response");
-        }
+        setError(message);
       }
     } finally {
       setLoading(false);
@@ -11316,6 +11286,12 @@ function App() {
       if (nextToken) setToken(nextToken);
     };
 
+    try {
+      localStorage.removeItem("clio_gemini_api_key");
+    } catch (error) {
+      console.warn("Unable to clear the obsolete browser AI key:", error);
+    }
+
     window.addEventListener("storage", handleStorage);
     window.addEventListener("clio-auth-session-updated", handleSessionUpdated);
     return () => {
@@ -11870,6 +11846,7 @@ function App() {
       return (
         <ErrorBoundary fallbackTitle="Error in Interactive 3D Library">
           <Interactive3dLibraryPage
+            items={items}
             token={token}
             user={user}
             onOpenBook={(book) => {

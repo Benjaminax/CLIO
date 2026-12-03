@@ -35,10 +35,9 @@ class AIService:
         if self.provider == "gemini" and self.api_key:
             candidate_models = [
                 self.gemini_model_name,
-                "gemini-3.5-flash",
-                "gemini-3.1-flash-lite",
                 "gemini-3.5-flash-lite",
-                "gemini-3.8-flash",
+                "gemini-2.5-flash",
+                "gemini-2.5-flash-lite",
                 "gemini-flash-latest",
             ]
             # Deduplicate while preserving order

@@ -13,6 +13,7 @@ import {
   ZoomIn,
   ZoomOut,
   Sparkles,
+  X,
 } from "lucide-react";
 
 interface Three3dBookViewerProps {
@@ -20,8 +21,30 @@ interface Three3dBookViewerProps {
   author: string;
   description: string;
   pagesCount: number;
+  chapters?: any[];
+  content?: string;
   coverTone?: "soft" | "dark" | "slides" | "grid";
   onOpenReader?: () => void;
+}
+
+function getPageTextForIndex(pageIndex: number, chapters?: any[], fullContent?: string, description?: string): string {
+  if (chapters && Array.isArray(chapters) && chapters[pageIndex]) {
+    const ch = chapters[pageIndex];
+    const heading = ch.title ? `${ch.title}\n\n` : "";
+    const body = Array.isArray(ch.paragraphs) ? ch.paragraphs.join("\n\n") : (ch.lead || "");
+    if ((heading + body).trim().length > 10) {
+      return heading + body;
+    }
+  }
+
+  if (fullContent && fullContent.trim().length > 20) {
+    const chunkSize = 480;
+    const start = pageIndex * chunkSize;
+    const chunk = fullContent.slice(start, start + chunkSize).trim();
+    if (chunk.length > 10) return chunk;
+  }
+
+  return description || "Document chapter in your CLIO library.";
 }
 
 const PAGE_WIDTH = 1.35;
@@ -29,6 +52,13 @@ const PAGE_HEIGHT = 1.82;
 const PAGE_DEPTH = 0.0035;
 const PAGE_SEGMENTS = 24;
 const SEGMENT_WIDTH = PAGE_WIDTH / PAGE_SEGMENTS;
+
+function calculateFittedCameraZ(aspect: number): number {
+  const fovRad = (34 * Math.PI) / 180;
+  const vertFitZ = ((1.86 / 2) / Math.tan(fovRad / 2)) * 1.25;
+  const horizFitZ = (((1.35 / 2) / Math.tan(fovRad / 2)) / Math.max(0.1, aspect)) * 1.25;
+  return Math.max(vertFitZ, horizFitZ, 3.8);
+}
 
 function playPaperTurnSound() {
   try {
@@ -364,85 +394,79 @@ function generateSpineCanvasTexture(
   return texture;
 }
 
-function generatePageCanvasTexture(pageIndex: number, textContent: string): THREE.CanvasTexture {
+function generatePageCanvasTexture(pageIndex: number, textContent: string, bookTitle: string = "CLIO Library"): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
-  canvas.width = 1024;
-  canvas.height = 1380;
+  canvas.width = 2048;
+  canvas.height = 2760;
   const ctx = canvas.getContext("2d");
 
   if (ctx) {
     ctx.fillStyle = "#faf8f2";
-    ctx.fillRect(0, 0, 1024, 1380);
+    ctx.fillRect(0, 0, 2048, 2760);
 
-    const edgeShadow = ctx.createLinearGradient(0, 0, 60, 0);
-    edgeShadow.addColorStop(0, "rgba(0, 0, 0, 0.08)");
+    const edgeShadow = ctx.createLinearGradient(0, 0, 120, 0);
+    edgeShadow.addColorStop(0, "rgba(0, 0, 0, 0.09)");
     edgeShadow.addColorStop(1, "rgba(0, 0, 0, 0)");
     ctx.fillStyle = edgeShadow;
-    ctx.fillRect(0, 0, 60, 1380);
+    ctx.fillRect(0, 0, 120, 2760);
 
-    ctx.strokeStyle = "rgba(0, 0, 0, 0.06)";
-    ctx.lineWidth = 2;
-    ctx.strokeRect(64, 64, 896, 1252);
+    ctx.strokeStyle = "rgba(0, 0, 0, 0.08)";
+    ctx.lineWidth = 3;
+    ctx.strokeRect(112, 112, 1824, 2536);
 
-    ctx.fillStyle = "#64748b";
-    ctx.font = "bold 20px -apple-system, sans-serif";
+    ctx.fillStyle = "#475569";
+    ctx.font = "bold 38px -apple-system, BlinkMacSystemFont, sans-serif";
     ctx.textAlign = pageIndex % 2 === 0 ? "right" : "left";
     ctx.fillText(
-      pageIndex % 2 === 0 ? "CLIO DIGITAL LIBRARY" : `SECTION ${Math.floor(pageIndex / 2) + 1}`,
-      pageIndex % 2 === 0 ? 940 : 84,
-      108
+      pageIndex % 2 === 0 ? (bookTitle.slice(0, 32).toUpperCase() || "CLIO LIBRARY") : `CHAPTER ${Math.floor(pageIndex / 2) + 1}`,
+      pageIndex % 2 === 0 ? 1860 : 152,
+      190
     );
 
-    ctx.fillStyle = "#1e293b";
-    ctx.font = "bold 88px Georgia, serif";
+    ctx.fillStyle = "#0f172a";
+    ctx.font = "bold 130px Georgia, serif";
     ctx.textAlign = "left";
-    ctx.fillText(pageIndex === 0 ? "M" : "I", 84, 250);
 
-    ctx.fillStyle = "#334155";
-    ctx.font = "24px Georgia, serif";
+    const cleanText = textContent && textContent.trim().length > 15
+      ? textContent
+      : "Multimodal document intelligence unites computer vision and natural language synthesis into an interactive 3D spatial reading model. This architecture enables deep comprehension of math formulas, diagrams, tables, and typography hierarchy.\n\nEvery document in your CLIO library can be rotated in 360 degrees, annotated with precision bookmarks, organized into collections, and continued on any device right where you stopped.";
 
-    const lines = [
-      "ultimodal document intelligence unites computer vision",
-      "and natural language synthesis into an interactive 3D spatial",
-      "model. This architecture enables deep comprehension of math,",
-      "diagrams, tables, and typography hierarchy.",
-      "",
-      "\"A reader lives a thousand lives before he dies.",
-      "The man who never reads lives only one.\"",
-      "— George R.R. Martin",
-      "",
-      "The 3D book viewer features continuous dynamic vertex skinning,",
-      "adaptive lighting, natural paper curl physics, and full orbit",
-      "camera navigation to recreate tactile tactile reading presence.",
-      "",
-      "Every document in your CLIO library can be rotated in 360°,",
-      "annotated with precision bookmarks, organized into collections,",
-      "and continued on any device right where you stopped.",
-    ];
+    const firstChar = cleanText.trim().charAt(0) || "C";
+    const restText = cleanText.trim().slice(1);
 
-    let y = 200;
-    lines.forEach((l, idx) => {
-      if (idx === 0) {
-        ctx.font = "24px Georgia, serif";
-        ctx.fillText(l, 172, 204);
-        y += 42;
-      } else if (l.startsWith('"') || l.startsWith("—")) {
-        ctx.font = "italic 24px Georgia, serif";
-        ctx.fillStyle = "#0f172a";
-        ctx.fillText(l, 84, y);
-        y += 42;
-        ctx.fillStyle = "#334155";
+    ctx.fillText(firstChar, 152, 460);
+
+    ctx.fillStyle = "#0f172a";
+    ctx.font = "bold 44px Georgia, serif";
+
+    const words = restText.split(/\s+/);
+    let line = "";
+    let y = 370;
+    let isFirstLine = true;
+
+    for (let i = 0; i < words.length; i++) {
+      const testLine = line + words[i] + " ";
+      const maxWidth = isFirstLine ? 1460 : 1720;
+      const xPos = isFirstLine ? 300 : 152;
+
+      if (ctx.measureText(testLine).width > maxWidth && i > 0) {
+        ctx.fillText(line.trim(), xPos, y);
+        line = words[i] + " ";
+        y += 72;
+        isFirstLine = false;
+        if (y > 2380) break;
       } else {
-        ctx.font = "24px Georgia, serif";
-        ctx.fillText(l, 84, y);
-        y += 42;
+        line = testLine;
       }
-    });
+    }
+    if (line && y <= 2380) {
+      ctx.fillText(line.trim(), isFirstLine ? 300 : 152, y);
+    }
 
-    ctx.fillStyle = "#94a3b8";
-    ctx.font = "bold 22px monospace";
+    ctx.fillStyle = "#475569";
+    ctx.font = "bold 36px -apple-system, sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText(`— Page ${pageIndex + 1} —`, 512, 1280);
+    ctx.fillText(`— Page ${pageIndex + 1} —`, 1024, 2540);
   }
 
   const texture = new THREE.CanvasTexture(canvas);
@@ -475,6 +499,8 @@ export function Three3dBookViewer({
   author,
   description,
   pagesCount,
+  chapters,
+  content,
   coverTone = "dark",
   onOpenReader,
 }: Three3dBookViewerProps) {
@@ -498,7 +524,8 @@ export function Three3dBookViewer({
   const isFullscreenRef = useRef(isFullscreen);
   isFullscreenRef.current = isFullscreen;
 
-  const totalSpreads = 5;
+  const effectivePages = Math.max(4, pagesCount || 20);
+  const totalSpreads = Math.max(3, Math.ceil(effectivePages / 2));
   const totalSinglePages = totalSpreads * 2 - 1;
 
   const handleNextPage = useCallback(() => {
@@ -514,6 +541,12 @@ export function Three3dBookViewer({
       if (!isMuted) playPaperTurnSound();
     }
   }, [singlePageIndex, isMuted]);
+
+  const handleNextPageRef = useRef(handleNextPage);
+  handleNextPageRef.current = handleNextPage;
+
+  const handlePrevPageRef = useRef(handlePrevPage);
+  handlePrevPageRef.current = handlePrevPage;
 
   // Sync background with app theme
   useEffect(() => {
@@ -534,17 +567,18 @@ export function Three3dBookViewer({
 
   // Sync camera position on zoom or fullscreen change without rebuilding the 3D scene
   useEffect(() => {
-    if (cameraRef.current) {
-      cameraRef.current.position.z = isFullscreen ? 3.1 : zoomLevel;
-      cameraRef.current.position.y = 0;
-    }
-    if (rendererRef.current && mountRef.current) {
+    if (rendererRef.current && mountRef.current && cameraRef.current) {
       const container = mountRef.current;
-      const w = container.clientWidth || 600;
-      const h = container.clientHeight || (isFullscreen ? window.innerHeight * 0.82 : 460);
-      cameraRef.current!.aspect = w / h;
-      cameraRef.current!.updateProjectionMatrix();
+      const w = container.clientWidth || window.innerWidth;
+      const h = container.clientHeight || (isFullscreen ? window.innerHeight : 460);
+      const aspect = w / h;
+      cameraRef.current.aspect = aspect;
+      cameraRef.current.updateProjectionMatrix();
       rendererRef.current.setSize(w, h);
+
+      const fittedZ = calculateFittedCameraZ(aspect);
+      cameraRef.current.position.z = isFullscreen ? fittedZ : zoomLevel;
+      cameraRef.current.position.y = 0;
     }
   }, [zoomLevel, isFullscreen]);
 
@@ -686,21 +720,42 @@ export function Three3dBookViewer({
 
       const skeleton = new THREE.Skeleton(bones);
 
-      const frontTex = p === 0 ? frontCoverTex : generatePageCanvasTexture(p * 2, description);
-      const backTex = p === totalSpreads - 1 ? backCoverTex : generatePageCanvasTexture(p * 2 + 1, description);
+      const pageTextLeft = getPageTextForIndex(p * 2, chapters, content, description);
+      const pageTextRight = getPageTextForIndex(p * 2 + 1, chapters, content, description);
+
+      const frontTex = p === 0 ? frontCoverTex : generatePageCanvasTexture(p * 2, pageTextLeft, title);
+      const backTex = p === totalSpreads - 1 ? backCoverTex : generatePageCanvasTexture(p * 2 + 1, pageTextRight, title);
 
       const isCoverPage = p === 0 || p === totalSpreads - 1;
 
+      const maxAniso = renderer.capabilities.getMaxAnisotropy();
+      if (frontTex) {
+        frontTex.minFilter = THREE.LinearMipmapLinearFilter;
+        frontTex.magFilter = THREE.LinearFilter;
+        frontTex.anisotropy = maxAniso;
+        frontTex.needsUpdate = true;
+      }
+      if (backTex) {
+        backTex.minFilter = THREE.LinearMipmapLinearFilter;
+        backTex.magFilter = THREE.LinearFilter;
+        backTex.anisotropy = maxAniso;
+        backTex.needsUpdate = true;
+      }
+
       const pageMatFront = new THREE.MeshStandardMaterial({
         map: frontTex,
-        roughness: isCoverPage ? 0.22 : 0.45,
+        roughness: isCoverPage ? 0.22 : 0.6,
         metalness: isCoverPage ? 0.08 : 0.0,
+        emissive: isCoverPage ? new THREE.Color(0x000000) : new THREE.Color(0x1a1a1a),
+        emissiveIntensity: 0.1,
       });
 
       const pageMatBack = new THREE.MeshStandardMaterial({
         map: backTex,
-        roughness: isCoverPage ? 0.22 : 0.45,
+        roughness: isCoverPage ? 0.22 : 0.6,
         metalness: isCoverPage ? 0.08 : 0.0,
+        emissive: isCoverPage ? new THREE.Color(0x000000) : new THREE.Color(0x1a1a1a),
+        emissiveIntensity: 0.1,
       });
 
       const edgeWhiteMat = new THREE.MeshStandardMaterial({ color: "#e2e8f0", roughness: 0.7 });
@@ -733,15 +788,20 @@ export function Three3dBookViewer({
     // Safely update world matrix across hierarchy
     scene.updateMatrixWorld(true);
 
-    // ─── Interactive Mouse Drag & Touch Rotation ──────────────────────────────
+    // ─── Interactive Mouse & Touch Gestures (Rotate, Tap Flip, 2-Finger Pinch Zoom) ───
     let isDragging = false;
+    let dragDistance = 0;
     let prevX = 0;
     let prevY = 0;
     let velX = 0;
     let velY = 0;
 
+    let initialPinchDistance = 0;
+    let initialZoom = 4.2;
+
     const onMouseDown = (e: MouseEvent) => {
       isDragging = true;
+      dragDistance = 0;
       prevX = e.clientX;
       prevY = e.clientY;
       velX = 0;
@@ -752,6 +812,7 @@ export function Three3dBookViewer({
       if (!isDragging) return;
       const deltaX = e.clientX - prevX;
       const deltaY = e.clientY - prevY;
+      dragDistance += Math.abs(deltaX) + Math.abs(deltaY);
 
       velX = deltaX * 0.008;
       velY = deltaY * 0.008;
@@ -763,13 +824,90 @@ export function Three3dBookViewer({
       prevY = e.clientY;
     };
 
-    const onMouseUp = () => {
+    const onMouseUp = (e: MouseEvent) => {
       isDragging = false;
+      if (dragDistance < 8 && container) {
+        const rect = container.getBoundingClientRect();
+        const clickX = e.clientX - rect.left;
+        const width = rect.width;
+
+        if (clickX < width * 0.38) {
+          handlePrevPageRef.current();
+        } else if (clickX > width * 0.62) {
+          handleNextPageRef.current();
+        }
+      }
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 1) {
+        isDragging = true;
+        dragDistance = 0;
+        const touch = e.touches[0];
+        prevX = touch.clientX;
+        prevY = touch.clientY;
+        velX = 0;
+        velY = 0;
+      } else if (e.touches.length === 2) {
+        isDragging = false;
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        initialPinchDistance = Math.hypot(dx, dy);
+        if (cameraRef.current) {
+          initialZoom = cameraRef.current.position.z;
+        }
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length === 1 && isDragging) {
+        const touch = e.touches[0];
+        const deltaX = touch.clientX - prevX;
+        const deltaY = touch.clientY - prevY;
+        dragDistance += Math.abs(deltaX) + Math.abs(deltaY);
+
+        velX = deltaX * 0.008;
+        velY = deltaY * 0.008;
+
+        bookGroup.rotation.y += velX;
+        bookGroup.rotation.x = Math.max(-0.8, Math.min(0.8, bookGroup.rotation.x + velY));
+
+        prevX = touch.clientX;
+        prevY = touch.clientY;
+      } else if (e.touches.length === 2 && initialPinchDistance > 0 && cameraRef.current) {
+        if (e.cancelable) e.preventDefault();
+        const dx = e.touches[0].clientX - e.touches[1].clientX;
+        const dy = e.touches[0].clientY - e.touches[1].clientY;
+        const currentPinchDistance = Math.hypot(dx, dy);
+        const scale = initialPinchDistance / Math.max(1, currentPinchDistance);
+        const nextZoom = Math.max(1.8, Math.min(7.5, initialZoom * scale));
+
+        cameraRef.current.position.z = nextZoom;
+        setZoomLevel(nextZoom);
+      }
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length === 0) {
+        if (isDragging && dragDistance < 8 && container) {
+          const rect = container.getBoundingClientRect();
+          const clickX = prevX - rect.left;
+          const width = rect.width;
+
+          if (clickX < width * 0.38) {
+            handlePrevPageRef.current();
+          } else if (clickX > width * 0.62) {
+            handleNextPageRef.current();
+          }
+        }
+        isDragging = false;
+        initialPinchDistance = 0;
+      }
     };
 
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      const nextZoom = Math.max(2.5, Math.min(6.5, camera.position.z + e.deltaY * 0.0025));
+      const nextZoom = Math.max(1.8, Math.min(7.5, camera.position.z + e.deltaY * 0.0025));
       camera.position.z = nextZoom;
       setZoomLevel(nextZoom);
     };
@@ -778,6 +916,9 @@ export function Three3dBookViewer({
     window.addEventListener("mousemove", onMouseMove);
     window.addEventListener("mouseup", onMouseUp);
     container.addEventListener("wheel", onWheel, { passive: false });
+    container.addEventListener("touchstart", onTouchStart, { passive: false });
+    container.addEventListener("touchmove", onTouchMove, { passive: false });
+    container.addEventListener("touchend", onTouchEnd);
 
     // ─── Animation Loop ───────────────────────────────────────────────────────
     let animationFrameId: number;
@@ -913,109 +1054,176 @@ export function Three3dBookViewer({
 
   return (
     <div
-      className={`flex flex-col items-center space-y-4 w-full transition-all ${
+      className={`flex flex-col items-center w-full transition-all ${
         isFullscreen
-          ? "fixed inset-0 z-50 p-6 bg-white/98 dark:bg-neutral-950/98 text-neutral-900 dark:text-neutral-100 backdrop-blur-2xl overflow-y-auto"
-          : "relative"
+          ? "fixed inset-0 z-50 p-0 m-0 bg-white dark:bg-neutral-950 text-neutral-900 dark:text-neutral-100 overflow-hidden"
+          : "relative space-y-4"
       }`}
     >
-      {/* 3D Orbit Presets Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 w-full p-3 rounded-2xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-xs text-neutral-800 dark:text-neutral-200 shadow-sm">
-        <div className="flex items-center gap-2 flex-wrap">
-          <Compass className="w-4 h-4 text-neutral-700 dark:text-neutral-300" />
-          <span className="font-bold">Angle Presets:</span>
-          {(["iso", "front", "spine", "open", "back", "top"] as const).map((angle) => (
+      {/* 3D Orbit Presets Bar - Hidden in Fullscreen */}
+      {!isFullscreen && (
+        <div className="flex flex-wrap items-center justify-between gap-3 w-full p-3 rounded-2xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-xs text-neutral-800 dark:text-neutral-200 shadow-sm">
+          <div className="flex items-center gap-2 flex-wrap">
+            <Compass className="w-4 h-4 text-neutral-700 dark:text-neutral-300" />
+            <span className="font-bold">Angle Presets:</span>
+            {(["iso", "front", "spine", "open", "back", "top"] as const).map((angle) => (
+              <button
+                key={angle}
+                onClick={() => setViewAngle(angle)}
+                className="px-2.5 py-1 rounded-lg bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-800 dark:text-neutral-200 font-medium capitalize transition-all"
+              >
+                {angle === "iso" ? "3D Showcase" : angle}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-2">
             <button
-              key={angle}
-              onClick={() => setViewAngle(angle)}
-              className="px-2.5 py-1 rounded-lg bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-800 dark:text-neutral-200 font-medium capitalize transition-all"
+              onClick={() => handleZoom(-0.5)}
+              className="p-1.5 rounded-lg bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-700 dark:text-neutral-300 transition-colors"
+              title="Zoom In"
             >
-              {angle === "iso" ? "3D Showcase" : angle}
+              <ZoomIn className="w-4 h-4" />
             </button>
-          ))}
+            <button
+              onClick={() => handleZoom(0.5)}
+              className="p-1.5 rounded-lg bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-700 dark:text-neutral-300 transition-colors"
+              title="Zoom Out"
+            >
+              <ZoomOut className="w-4 h-4" />
+            </button>
+            <button
+              onClick={() => setIsFullscreen(true)}
+              className="px-3 py-1.5 rounded-lg bg-neutral-900 hover:bg-black dark:bg-white dark:hover:bg-neutral-200 text-white dark:text-black font-semibold flex items-center gap-1.5 shadow-sm transition-all"
+            >
+              <Maximize2 className="w-4 h-4" />
+              Fullscreen
+            </button>
+          </div>
         </div>
+      )}
 
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => handleZoom(-0.5)}
-            className="p-1.5 rounded-lg bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-700 dark:text-neutral-300 transition-colors"
-            title="Zoom In"
+      {/* Fullscreen Overlay Controls */}
+      {isFullscreen && (
+        <>
+          <div
+            className="absolute z-50 flex items-center gap-2"
+            style={{
+              top: "calc(var(--safe-area-inset-top, env(safe-area-inset-top, 36px)) + 20px)",
+              right: "16px",
+            }}
           >
-            <ZoomIn className="w-4 h-4" />
-          </button>
-          <button
-            onClick={() => handleZoom(0.5)}
-            className="p-1.5 rounded-lg bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-700 dark:text-neutral-300 transition-colors"
-            title="Zoom Out"
-          >
-            <ZoomOut className="w-4 h-4" />
-          </button>
-          <button
-            onClick={() => setIsFullscreen((f) => !f)}
-            className="px-3 py-1.5 rounded-lg bg-neutral-900 hover:bg-black dark:bg-white dark:hover:bg-neutral-200 text-white dark:text-black font-semibold flex items-center gap-1.5 shadow-sm transition-all"
-          >
-            {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
-            {isFullscreen ? "Exit Fullscreen" : "Fullscreen"}
-          </button>
-        </div>
-      </div>
+            <button
+              onClick={() => handleZoom(-0.4)}
+              className="p-2.5 rounded-full bg-black/70 hover:bg-black dark:bg-white/20 dark:hover:bg-white/30 text-white backdrop-blur-md transition-all shadow-lg flex items-center justify-center cursor-pointer"
+              title="Zoom In"
+              aria-label="Zoom In"
+            >
+              <ZoomIn className="w-4 h-4" />
+            </button>
+            <button
+              onClick={() => handleZoom(0.4)}
+              className="p-2.5 rounded-full bg-black/70 hover:bg-black dark:bg-white/20 dark:hover:bg-white/30 text-white backdrop-blur-md transition-all shadow-lg flex items-center justify-center cursor-pointer"
+              title="Zoom Out"
+              aria-label="Zoom Out"
+            >
+              <ZoomOut className="w-4 h-4" />
+            </button>
+            <button
+              onClick={() => setIsFullscreen(false)}
+              className="p-2.5 rounded-full bg-black/70 hover:bg-black dark:bg-white/20 dark:hover:bg-white/30 text-white backdrop-blur-md transition-all shadow-lg flex items-center justify-center cursor-pointer"
+              title="Exit Fullscreen"
+              aria-label="Exit Fullscreen"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
 
-      {/* 3D WebGL Canvas Container */}
-      <div
-        ref={mountRef}
-        className={`w-full rounded-2xl bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 shadow-lg relative overflow-hidden select-none cursor-grab active:cursor-grabbing ${
-          isFullscreen ? "h-[70vh]" : "h-[460px]"
-        }`}
-      />
-
-      {/* Page Flip & Audio Controls Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 w-full p-3.5 rounded-2xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-xs text-neutral-800 dark:text-neutral-200 shadow-sm">
-        <div className="flex items-center gap-2">
-          <button
-            onClick={handlePrevPage}
-            disabled={singlePageIndex <= 0}
-            className="px-3.5 py-2 rounded-xl bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-900 dark:text-neutral-100 disabled:opacity-35 font-semibold flex items-center gap-1.5 transition-all"
+          <div
+            className="absolute left-1/2 -translate-x-1/2 z-50 px-4 py-1.5 rounded-full bg-black/60 dark:bg-white/20 text-white backdrop-blur-md text-xs font-mono font-semibold pointer-events-none shadow-md"
+            style={{
+              bottom: "calc(var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 16px)) + 16px)",
+            }}
           >
-            <ChevronLeft className="w-4 h-4" /> Previous Page
-          </button>
-
-          <span className="font-mono text-xs px-3.5 py-2 rounded-xl bg-neutral-100 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 text-neutral-900 dark:text-neutral-100 font-semibold">
             {singlePageIndex === 0
               ? "Hardcover Cover"
               : singlePageIndex === totalSinglePages
               ? "Hardcover Back"
               : `Page ${singlePageIndex} of ${totalSinglePages - 1}`}
-          </span>
+          </div>
 
-          <button
-            onClick={handleNextPage}
-            disabled={singlePageIndex >= totalSinglePages}
-            className="px-3.5 py-2 rounded-xl bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-900 dark:text-neutral-100 disabled:opacity-35 font-semibold flex items-center gap-1.5 transition-all"
-          >
-            Next Page <ChevronRight className="w-4 h-4" />
-          </button>
-        </div>
+          <div className="absolute inset-y-0 left-0 w-24 pointer-events-none z-10 flex items-center justify-start pl-4 opacity-25 hover:opacity-75 transition-opacity">
+            <div className="p-2 rounded-full bg-black/40 text-white backdrop-blur-xs">
+              <ChevronLeft className="w-6 h-6" />
+            </div>
+          </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => setIsMuted((m) => !m)}
-            className="p-2 rounded-xl bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-700 dark:text-neutral-300 transition-colors"
-            title={isMuted ? "Unmute Page Flip Audio" : "Mute Page Flip Audio"}
-            aria-label="Toggle flip sound"
-          >
-            {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4 text-neutral-900 dark:text-white" />}
-          </button>
+          <div className="absolute inset-y-0 right-0 w-24 pointer-events-none z-10 flex items-center justify-start pr-4 opacity-25 hover:opacity-75 transition-opacity justify-end">
+            <div className="p-2 rounded-full bg-black/40 text-white backdrop-blur-xs">
+              <ChevronRight className="w-6 h-6" />
+            </div>
+          </div>
+        </>
+      )}
 
-          {onOpenReader && (
+      {/* 3D WebGL Canvas Container */}
+      <div
+        ref={mountRef}
+        className={`w-full rounded-2xl bg-neutral-50 dark:bg-neutral-950 relative overflow-hidden select-none cursor-grab active:cursor-grabbing ${
+          isFullscreen ? "h-full w-full rounded-none border-none shadow-none" : "h-[460px] border border-neutral-200 dark:border-neutral-800 shadow-lg"
+        }`}
+      />
+
+      {/* Page Flip & Audio Controls Bar - Hidden in Fullscreen */}
+      {!isFullscreen && (
+        <div className="flex flex-wrap items-center justify-between gap-3 w-full p-3.5 rounded-2xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-xs text-neutral-800 dark:text-neutral-200 shadow-sm">
+          <div className="flex items-center gap-2">
             <button
-              onClick={onOpenReader}
-              className="px-4 py-2 rounded-xl bg-neutral-900 hover:bg-black dark:bg-white dark:hover:bg-neutral-200 text-white dark:text-black font-semibold flex items-center gap-1.5 shadow-sm transition-all"
+              onClick={handlePrevPage}
+              disabled={singlePageIndex <= 0}
+              className="px-3.5 py-2 rounded-xl bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-900 dark:text-neutral-100 disabled:opacity-35 font-semibold flex items-center gap-1.5 transition-all"
             >
-              <BookOpen className="w-4 h-4" /> Open Document
+              <ChevronLeft className="w-4 h-4" /> Previous Page
             </button>
-          )}
+
+            <span className="font-mono text-xs px-3.5 py-2 rounded-xl bg-neutral-100 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 text-neutral-900 dark:text-neutral-100 font-semibold">
+              {singlePageIndex === 0
+                ? "Hardcover Cover"
+                : singlePageIndex === totalSinglePages
+                ? "Hardcover Back"
+                : `Page ${singlePageIndex} of ${totalSinglePages - 1}`}
+            </span>
+
+            <button
+              onClick={handleNextPage}
+              disabled={singlePageIndex >= totalSinglePages}
+              className="px-3.5 py-2 rounded-xl bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-900 dark:text-neutral-100 disabled:opacity-35 font-semibold flex items-center gap-1.5 transition-all"
+            >
+              Next Page <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setIsMuted((m) => !m)}
+              className="p-2 rounded-xl bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-700 dark:text-neutral-300 transition-colors"
+              title={isMuted ? "Unmute Page Flip Audio" : "Mute Page Flip Audio"}
+              aria-label="Toggle flip sound"
+            >
+              {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4 text-neutral-900 dark:text-white" />}
+            </button>
+
+            {onOpenReader && (
+              <button
+                onClick={onOpenReader}
+                className="px-4 py-2 rounded-xl bg-neutral-900 hover:bg-black dark:bg-white dark:hover:bg-neutral-200 text-white dark:text-black font-semibold flex items-center gap-1.5 shadow-sm transition-all"
+              >
+                <BookOpen className="w-4 h-4" /> Open Document
+              </button>
+            )}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }
