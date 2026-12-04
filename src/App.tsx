@@ -1839,7 +1839,7 @@ function AuthModal({
             </button>
           )}
         </div>
-        <form onSubmit={submit} className="auth-form">
+        <form key={mode} onSubmit={submit} className="auth-form">
           {mode === "register" && (
             <label>
               Full name

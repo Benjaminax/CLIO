@@ -2683,6 +2683,23 @@ button:active {
   flex-direction: column;
   gap: 14px;
   padding: 0 24px 24px;
+  transform-origin: top;
+  animation: authFormReveal 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes authFormReveal {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scaleY(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scaleY(1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .auth-modal .auth-form {
+    animation: none;
+  }
 }
 .auth-form label {
   display: flex;
@@ -12448,5 +12465,39 @@ body.dark .collection-modal-actions {
   .home-download-item span {
     flex: 1 1 0;
   }
+}
+
+.reader.reader-theme-contrast .reader-dropdown-menu {
+  background: #000 !important;
+  border-color: #fff !important;
+  color: #fff !important;
+}
+
+.reader.reader-theme-contrast .reader-dropdown-menu small {
+  color: #fff !important;
+}
+
+.reader.reader-theme-contrast .reader-dropdown-menu button:not([aria-label="Close reading settings"]) {
+  background: #000 !important;
+  border-color: #fff !important;
+  color: #fff !important;
+}
+
+.reader.reader-theme-contrast .reader-dropdown-menu button[aria-pressed="true"],
+.reader.reader-theme-contrast .reader-dropdown-menu button:hover {
+  background: #ff0 !important;
+  border-color: #ff0 !important;
+  color: #000 !important;
+}
+
+.reader.reader-theme-contrast .reader-dropdown-menu button[aria-label="Close reading settings"] {
+  background: transparent !important;
+  border: 0 !important;
+  color: #fff !important;
+}
+
+.reader.reader-theme-contrast .reader-dropdown-menu :focus-visible {
+  outline: 3px solid #ff0 !important;
+  outline-offset: 2px;
 }
 

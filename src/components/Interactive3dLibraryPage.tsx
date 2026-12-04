@@ -112,7 +112,7 @@ export function Interactive3dLibraryPage({
   items,
   onOpenBook,
 }: Interactive3dLibraryPageProps) {
-  const books: BookItem[] = useMemo(() => {
+  const sourceBooks: BookItem[] = useMemo(() => {
     if (items && Array.isArray(items) && items.length > 0) {
       return items.map((item, idx) => ({
         id: item.id,
@@ -136,7 +136,13 @@ export function Interactive3dLibraryPage({
     return DEFAULT_BOOKS;
   }, [items]);
 
-  const [selectedBookId, setSelectedBookId] = useState<string>(() => books[0]?.id || "");
+  const [books, setBooks] = useState<BookItem[]>(sourceBooks);
+
+  React.useEffect(() => {
+    setBooks(sourceBooks);
+  }, [sourceBooks]);
+
+  const [selectedBookId, setSelectedBookId] = useState<string>(() => sourceBooks[0]?.id || "");
 
   React.useEffect(() => {
     if (books.length > 0) {
