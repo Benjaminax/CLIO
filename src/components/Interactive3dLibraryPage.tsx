@@ -224,7 +224,7 @@ export function Interactive3dLibraryPage({
   };
 
   return (
-    <div className="clio-feature-page space-y-6 pb-12 max-w-6xl mx-auto px-4 text-neutral-900 dark:text-neutral-100">
+    <div className="clio-feature-page w-full min-w-0 space-y-6 pb-12 max-w-6xl mx-auto px-4 text-neutral-900 dark:text-neutral-100">
       {/* Header Banner - Simple Monochrome */}
       <div className="p-6 rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 space-y-4 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-100 dark:border-neutral-800 pb-4">
@@ -247,9 +247,9 @@ export function Interactive3dLibraryPage({
       </div>
 
       {/* Main 3D Stage & Inspector View */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div className="grid min-w-0 grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left 2 Columns: Interactive 3D Showcase */}
-        <div className="lg:col-span-2 rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-950 p-6 flex flex-col items-center justify-between min-h-[460px] relative overflow-hidden shadow-sm select-none">
+        <div className="min-w-0 lg:col-span-2 rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-950 p-6 flex flex-col items-center justify-between min-h-[460px] relative overflow-hidden shadow-sm select-none">
           {/* Top Controls Overlay */}
           <div className="w-full flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-600 dark:text-neutral-300 z-10">
             <div className="flex items-center gap-2 flex-wrap">
@@ -261,7 +261,7 @@ export function Interactive3dLibraryPage({
                 <select
                   value={selectedBookId}
                   onChange={(e) => setSelectedBookId(e.target.value)}
-                  className="px-2.5 py-1 rounded-lg bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-neutral-900 dark:text-neutral-100 text-xs font-semibold focus:outline-none cursor-pointer"
+                  className="w-full max-w-[220px] min-w-0 px-2.5 py-1 rounded-lg bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-neutral-900 dark:text-neutral-100 text-xs font-semibold focus:outline-none cursor-pointer"
                 >
                   {books.map((b) => (
                     <option key={b.id} value={b.id}>
@@ -383,12 +383,12 @@ export function Interactive3dLibraryPage({
             />
           </div>
 
-          <div className="flex items-center gap-2 text-xs">
+          <div className="flex min-w-0 items-center gap-2 overflow-x-auto text-xs">
             {(["all", "reading", "favorites", "bookmarked"] as const).map((status) => (
               <button
                 key={status}
                 onClick={() => setFilterStatus(status)}
-                className={`px-3 py-1.5 rounded-xl border capitalize text-xs font-semibold transition-all ${
+                className={`shrink-0 px-3 py-1.5 rounded-xl border capitalize text-xs font-semibold transition-all ${
                   filterStatus === status
                     ? "bg-neutral-900 text-white border-neutral-900 dark:bg-white dark:text-neutral-950 dark:border-white shadow-sm"
                     : "bg-white text-neutral-600 border-neutral-200 hover:border-neutral-300 dark:bg-neutral-950 dark:text-neutral-400 dark:border-neutral-800 dark:hover:border-neutral-700"
@@ -401,12 +401,12 @@ export function Interactive3dLibraryPage({
         </div>
 
         {/* Category Pills */}
-        <div className="flex items-center gap-2 overflow-x-auto pb-1 text-xs">
+        <div className="flex w-full min-w-0 items-center gap-2 overflow-x-auto pb-1 text-xs">
           {categories.map((cat) => (
             <button
               key={cat}
               onClick={() => setSelectedCategory(cat)}
-              className={`px-3.5 py-1.5 rounded-xl border text-xs font-medium whitespace-nowrap transition-all ${
+              className={`shrink-0 px-3.5 py-1.5 rounded-xl border text-xs font-medium whitespace-nowrap transition-all ${
                 selectedCategory === cat
                   ? "bg-neutral-900 text-white border-neutral-900 dark:bg-white dark:text-neutral-950 dark:border-white font-bold"
                   : "bg-neutral-100 text-neutral-700 border-neutral-200 hover:bg-neutral-200 dark:bg-neutral-800 dark:text-neutral-300 dark:border-neutral-700 dark:hover:bg-neutral-700"

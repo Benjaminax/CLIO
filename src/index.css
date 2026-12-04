@@ -3611,14 +3611,14 @@ html.dark .topbar-amenities-linked {
   color: #999;
 }
 .book-page h1 {
-  font-family: Georgia, serif;
+  font-family: inherit;
   font-weight: 400;
   font-size: 33px;
   margin: 11px 0 32px;
 }
 .book-page p {
   max-width: 590px;
-  font-family: Georgia, serif;
+  font-family: inherit;
   font-size: 16px;
   line-height: 1.85;
   margin: 0 auto 22px;
@@ -3912,6 +3912,33 @@ html.dark .topbar-amenities-linked {
 .reader-theme-dark .reader-dropdown-menu small {
   color: #a1a1aa !important;
 }
+.reader-theme-dark .reader-dropdown-menu[role="dialog"] > div {
+  border-color: #3f3f46 !important;
+}
+.reader-theme-dark .reader-dropdown-menu[role="dialog"] button:not([aria-label="Close reading settings"]) {
+  background: #27272a !important;
+  border-color: #3f3f46 !important;
+  color: #e4e4e7 !important;
+}
+.reader-theme-dark .reader-dropdown-menu[role="dialog"] button[aria-pressed="true"] {
+  background: #3f3f46 !important;
+  border-color: #71717a !important;
+  color: #ffffff !important;
+}
+.reader-theme-dark .reader-dropdown-menu[role="dialog"] button:not([aria-label="Close reading settings"]):hover,
+.reader-theme-dark .reader-dropdown-menu[role="menu"] button:hover {
+  background: #3f3f46 !important;
+  color: #ffffff !important;
+}
+.reader-theme-dark .reader-dropdown-menu[role="dialog"] button[aria-label="Close reading settings"] {
+  background: transparent !important;
+  border: 0 !important;
+  color: #a1a1aa !important;
+}
+.reader-theme-dark .reader-dropdown-menu[role="dialog"] button[aria-label="Close reading settings"]:hover {
+  background: #27272a !important;
+  color: #ffffff !important;
+}
 .reader-theme-contrast {
   background: #000;
   color: #fff;
@@ -4001,6 +4028,12 @@ html.dark .topbar-amenities-linked {
   padding: 2px 6px;
   background: rgba(255, 255, 255, 0.15);
   border-radius: 9999px;
+}
+.reader-tts-error {
+  max-width: min(320px, 42vw);
+  color: #fecaca;
+  font-size: 11px;
+  line-height: 1.3;
 }
 
 .reader.is-fullscreen {
@@ -12395,5 +12428,25 @@ body.dark .collection-row-info b {
 html.dark .collection-modal-actions,
 body.dark .collection-modal-actions {
   border-color: #27272a !important;
+}
+
+@media (max-width: 700px) {
+  .home-downloads,
+  .home-downloads details,
+  .home-downloads-content,
+  .home-download-list,
+  .home-download-item {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .home-download-item {
+    box-sizing: border-box;
+  }
+
+  .home-download-item span {
+    flex: 1 1 0;
+  }
 }
 

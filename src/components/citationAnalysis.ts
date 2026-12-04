@@ -12,24 +12,35 @@ export interface ExtractedReference {
 }
 
 export interface ExtractedDefect {
-  type: "gap" | "out_of_order" | "uncited" | "range_error";
+  type: "gap" | "out_of_order" | "uncited" | "range_error" | "duplicate" | "undefined";
   severity: "high" | "medium" | "low";
   marker?: string;
+  index?: number;
   description: string;
   suggestion: string;
 }
 
-function getBibliographySection(text: string): string {
+function findBibliographyStart(text: string): number | null {
   const latexStart = /\\begin\{thebibliography\}(?:\[[^\]]*\])?\{[^}]*\}/i.exec(text);
-  if (latexStart) {
-    const bodyStart = latexStart.index + latexStart[0].length;
-    const section = text.slice(bodyStart);
-    const end = section.indexOf("\\end{thebibliography}");
-    return end >= 0 ? section.slice(0, end) : section;
-  }
+  if (latexStart) return latexStart.index + latexStart[0].length;
 
-  const heading = /^\s*(?:references|bibliography|works cited|literature cited)\s*$/im.exec(text);
-  return heading ? text.slice(heading.index + heading[0].length) : text;
+  const heading =
+    /^[ \t]*(?:#{1,6}[ \t]*)?(?:references|bibliography|works cited|literature cited)\s*:?[ \t]*$/im.exec(
+      text,
+    ) ||
+    /^[ \t]*\\(?:sub)*section\*?\s*\{\s*(?:references|bibliography|works cited|literature cited)\s*\}[ \t]*$/im.exec(
+      text,
+    );
+  return heading ? heading.index + heading[0].length : null;
+}
+
+function getBibliographySection(text: string): string {
+  const start = findBibliographyStart(text);
+  if (start === null) return text;
+
+  const section = text.slice(start);
+  const end = section.search(/\\end\{thebibliography\}/i);
+  return end >= 0 ? section.slice(0, end) : section;
 }
 
 function createReference(
@@ -39,9 +50,10 @@ function createReference(
   authors: string[],
   year: number | null,
   venue = "",
+  id = `uploaded-ref-${index}`,
 ): ExtractedReference {
   return {
-    id: `uploaded-ref-${index}`,
+    id,
     index,
     rawText: rawText.trim(),
     title: title.trim() || `Reference ${index}`,
@@ -74,6 +86,7 @@ function parseBibtex(text: string): ExtractedReference[] {
         .filter(Boolean),
       year ? Number(year) : null,
       readField("journal") || readField("booktitle"),
+      `uploaded-ref-bibtex-${index}`,
     );
   });
 }
@@ -130,7 +143,7 @@ function parsePlainReferences(text: string): ExtractedReference[] {
           .map((author) => author.trim())
           .filter(Boolean)
       : [];
-    return createReference(rawText, index, title, authors, year);
+    return createReference(rawText, index, title, authors, year, "", `uploaded-ref-entry-${ordinal}`);
   });
 }
 
@@ -143,24 +156,64 @@ export function analyzeInlineCitations(
   text: string,
   references: ExtractedReference[],
 ): ExtractedDefect[] {
-  const latexStart = /\\begin\{thebibliography\}/i.exec(text);
-  const heading = /^\s*(?:references|bibliography|works cited|literature cited)\s*$/im.exec(text);
-  const body = latexStart
-    ? text.slice(0, latexStart.index)
-    : heading
-      ? text.slice(0, heading.index)
-      : text;
+  const bibliographyStart = findBibliographyStart(text);
+  const body = bibliographyStart === null ? text : text.slice(0, bibliographyStart);
   const defects: ExtractedDefect[] = [];
   const cited = new Set<number>();
+  const mentioned = new Set<number>();
+  const undefinedCitations = new Set<number>();
   const firstMentions: number[] = [];
-  const citationPattern = /\[(\d+(?:\s*(?:,|-)\s*\d+)*)\]/g;
+  const referenceCounts = new Map<number, number>();
+  const referenceNumbers = new Set<number>();
+  const citationPattern = /\[(\d+(?:\s*(?:[,;]|[-–—])\s*\d+)*)\]/g;
+
+  for (const reference of references) {
+    if (!Number.isSafeInteger(reference.index) || reference.index < 1) continue;
+    referenceNumbers.add(reference.index);
+    referenceCounts.set(reference.index, (referenceCounts.get(reference.index) || 0) + 1);
+  }
+
+  for (const [number, count] of referenceCounts) {
+    if (count < 2) continue;
+    defects.push({
+      type: "duplicate",
+      severity: "high",
+      marker: `[${number}]`,
+      index: number,
+      description: `Bibliography number [${number}] is assigned to ${count} entries.`,
+      suggestion: "Give each bibliography entry a unique number and update its in-text citations.",
+    });
+  }
+
+  const addCitationNumber = (number: number) => {
+    if (!mentioned.has(number)) firstMentions.push(number);
+    mentioned.add(number);
+    if (referenceNumbers.has(number)) cited.add(number);
+    else undefinedCitations.add(number);
+  };
 
   for (const match of body.matchAll(citationPattern)) {
-    for (const token of (match[1] || "").split(",")) {
-      const range = /^\s*(\d+)\s*-\s*(\d+)\s*$/.exec(token);
+    for (const token of (match[1] || "").split(/[,;]/)) {
+      const range = /^\s*(\d+)\s*[-–—]\s*(\d+)\s*$/.exec(token);
       if (range) {
         const start = Number(range[1]);
         const end = Number(range[2]);
+        if (
+          !Number.isSafeInteger(start) ||
+          !Number.isSafeInteger(end) ||
+          start < 1 ||
+          end < 1 ||
+          end - start > 1000
+        ) {
+          defects.push({
+            type: "range_error",
+            severity: "high",
+            marker: `[${start}-${end}]`,
+            description: `Numeric citation range [${start}-${end}] is invalid or too large to check safely.`,
+            suggestion: "Check that the range uses positive reference numbers and is not inverted.",
+          });
+          continue;
+        }
         if (start > end) {
           defects.push({
             type: "range_error",
@@ -171,22 +224,31 @@ export function analyzeInlineCitations(
           });
           continue;
         }
-        for (let number = start; number <= Math.min(end, start + 100); number++) {
-          if (!cited.has(number)) firstMentions.push(number);
-          cited.add(number);
-        }
+        for (let number = start; number <= end; number += 1) addCitationNumber(number);
       } else {
         const number = Number(token.trim());
-        if (!number) continue;
-        if (!cited.has(number)) firstMentions.push(number);
-        cited.add(number);
+        if (!Number.isSafeInteger(number) || number < 1) continue;
+        addCitationNumber(number);
       }
     }
   }
 
-  if (!cited.size) return defects;
+  if (undefinedCitations.size) {
+    const numbers = [...undefinedCitations].sort((left, right) => left - right);
+    const preview = numbers.slice(0, 10).map((number) => `[${number}]`).join(", ");
+    const remaining = numbers.length - Math.min(numbers.length, 10);
+    defects.push({
+      type: "undefined",
+      severity: "high",
+      marker: preview,
+      description: `In-text citation${numbers.length === 1 ? "" : "s"} ${preview}${remaining ? ` and ${remaining} more` : ""} have no matching bibliography entry.`,
+      suggestion: "Add the missing references or correct the citation numbers.",
+    });
+  }
 
-  const numbers = [...cited].sort((left, right) => left - right);
+  if (!mentioned.size) return defects;
+
+  const numbers = [...mentioned].sort((left, right) => left - right);
   const missing: number[] = [];
   let missingCount = 0;
   for (let index = 1; index < numbers.length; index += 1) {

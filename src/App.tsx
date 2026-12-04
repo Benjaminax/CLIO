@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Capacitor, registerPlugin } from "@capacitor/core";
+import { QueueStrategy, TextToSpeech } from "@capacitor-community/text-to-speech";
 import type * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
+import type { TextItem } from "pdfjs-dist/types/src/display/api";
 import pdfWorkerUrl from "pdfjs-dist/legacy/build/pdf.worker.mjs?url";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import ReactMarkdown from "react-markdown";
@@ -647,6 +649,7 @@ function PdfDocumentView({
   token,
   pageRef,
   onPageCount,
+  onPageText,
   pageNumber,
   fallbackChapters,
   zoom,
@@ -655,6 +658,7 @@ function PdfDocumentView({
   token: string | null;
   pageRef: React.RefObject<HTMLDivElement | null>;
   onPageCount: (count: number) => void;
+  onPageText: (pageNumber: number, text: string, error?: string) => void;
   pageNumber: number;
   fallbackChapters?: Chapter[];
   zoom: number;
@@ -745,6 +749,48 @@ function PdfDocumentView({
       loadingTask?.destroy().catch(() => { });
     };
   }, [item.id, token, onPageCount, fallbackChapters]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (useFallbackText && fallbackChapters?.length) {
+      const safeIndex = Math.max(0, Math.min(pageNumber - 1, fallbackChapters.length - 1));
+      onPageText(pageNumber, getChapterSpeechText(fallbackChapters[safeIndex]));
+      return;
+    }
+    if (error) {
+      onPageText(pageNumber, "", error);
+      return;
+    }
+    if (!pdf) return;
+
+    const extractPageText = async () => {
+      try {
+        const page = await pdf.getPage(pageNumber);
+        const content = await page.getTextContent();
+        if (cancelled) return;
+        const text = content.items
+          .filter((item): item is TextItem => "str" in item)
+          .map((item) => item.str)
+          .join(" ")
+          .replace(/\s+/g, " ")
+          .trim();
+        onPageText(pageNumber, text);
+      } catch (cause) {
+        if (!cancelled) {
+          onPageText(
+            pageNumber,
+            "",
+            cause instanceof Error ? cause.message : "Could not extract text from this PDF page.",
+          );
+        }
+      }
+    };
+
+    void extractPageText();
+    return () => {
+      cancelled = true;
+    };
+  }, [error, fallbackChapters, onPageText, pageNumber, pdf, useFallbackText]);
 
   if (useFallbackText && fallbackChapters && fallbackChapters.length > 0) {
     const safeIdx = Math.max(0, Math.min(pageNumber - 1, fallbackChapters.length - 1));
@@ -4072,6 +4118,48 @@ const sampleChapters: Chapter[] = [
   },
 ];
 
+function getChapterSpeechText(chapter: Chapter | undefined): string {
+  if (!chapter) return "";
+  return [chapter.title, chapter.subtitle, chapter.lead, ...(chapter.paragraphs || [])]
+    .filter((text): text is string => Boolean(text?.trim()))
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function splitSpeechText(text: string, maxLength = 1800): string[] {
+  const normalized = text.replace(/\s+/g, " ").trim();
+  const chunks: string[] = [];
+  let start = 0;
+
+  while (start < normalized.length) {
+    let end = Math.min(start + maxLength, normalized.length);
+    if (end < normalized.length) {
+      const sentenceBreak = Math.max(
+        normalized.lastIndexOf(". ", end - 1) + 1,
+        normalized.lastIndexOf("? ", end - 1) + 1,
+        normalized.lastIndexOf("! ", end - 1) + 1,
+      );
+      if (sentenceBreak > start + maxLength * 0.6) {
+        end = sentenceBreak;
+      } else {
+        const wordBreak = normalized.lastIndexOf(" ", end);
+        if (wordBreak > start) end = wordBreak;
+      }
+    }
+    chunks.push(normalized.slice(start, end).trim());
+    start = end;
+  }
+
+  return chunks.filter(Boolean);
+}
+
+function stopNativeTts(): Promise<void> {
+  return TextToSpeech.stop().catch((error: unknown) => {
+    console.error("Unable to stop native narration", error);
+  });
+}
+
 function Reader({
   close,
   book,
@@ -4084,14 +4172,17 @@ function Reader({
   if (!book) return null;
   const activeDoc = book;
   const isPdf = activeDoc.type.toLowerCase() === "pdf";
-  const chapters: Chapter[] =
-    activeDoc.chapters && activeDoc.chapters.length > 0
-      ? activeDoc.chapters
-      : activeDoc.metadata?.chapters && activeDoc.metadata.chapters.length > 0
-        ? activeDoc.metadata.chapters
-        : activeDoc.content
-          ? buildDownloadedTextChapters(activeDoc.content, activeDoc.title)
-          : sampleChapters;
+  const chapters = useMemo<Chapter[]>(
+    () =>
+      activeDoc.chapters && activeDoc.chapters.length > 0
+        ? activeDoc.chapters
+        : activeDoc.metadata?.chapters && activeDoc.metadata.chapters.length > 0
+          ? activeDoc.metadata.chapters
+          : activeDoc.content
+            ? buildDownloadedTextChapters(activeDoc.content, activeDoc.title)
+            : sampleChapters,
+    [activeDoc.chapters, activeDoc.content, activeDoc.metadata?.chapters, activeDoc.title],
+  );
 
   const [toc, setToc] = useState(
     () => typeof window === "undefined" || !window.matchMedia("(max-width: 700px)").matches,
@@ -4141,6 +4232,11 @@ function Reader({
   const [pdfViewMode, setPdfViewMode] = useState<"canvas" | "text">(
     () => getReaderPosition(activeDoc.id)?.viewMode || "canvas",
   );
+  const [pdfPageText, setPdfPageText] = useState<{
+    pageNumber: number;
+    text: string;
+    error?: string;
+  } | null>(null);
   const [pdfZoom, setPdfZoom] = useState(() => getReaderPosition(activeDoc.id)?.zoom || 1);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
@@ -4156,6 +4252,20 @@ function Reader({
   const [isTtsActive, setIsTtsActive] = useState(false);
   const [isTtsPlaying, setIsTtsPlaying] = useState(false);
   const [ttsSpeed, setTtsSpeed] = useState(1.0);
+  const [ttsError, setTtsError] = useState("");
+  const ttsGenerationRef = useRef(0);
+  const ttsPendingPdfPageRef = useRef<number | null>(null);
+  const ttsNativeProgressRef = useRef<{
+    pageNumber: number;
+    chunks: string[];
+    chunkIndex: number;
+  } | null>(null);
+  const ttsNativeResumeRef = useRef<{
+    pageNumber: number;
+    chunks: string[];
+    chunkIndex: number;
+  } | null>(null);
+  const ttsNativeStopRef = useRef<Promise<void>>(Promise.resolve());
   const [showSearchModal, setShowSearchModal] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<{ page: number; snippet: string }[]>([]);
@@ -4178,6 +4288,10 @@ function Reader({
   const bookmarked = bookmarkedPages.includes(currentPageNumber);
   const bookmarkStorageKey = `clio_bookmarks_${activeDoc.id}`;
   const updatePdfPageCount = useCallback((count: number) => setPdfPageCount(count), []);
+  const updatePdfPageText = useCallback(
+    (pageNumber: number, text: string, error?: string) => setPdfPageText({ pageNumber, text, error }),
+    [],
+  );
   const goToPdfPage = useCallback((page: number) => {
     setCurrentChapterIndex(page - 1);
   }, []);
@@ -4575,11 +4689,18 @@ function Reader({
 
   // Text-To-Speech implementation
   const stopTts = useCallback(() => {
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+    ttsGenerationRef.current += 1;
+    ttsPendingPdfPageRef.current = null;
+    ttsNativeProgressRef.current = null;
+    ttsNativeResumeRef.current = null;
+    if (Capacitor.isNativePlatform()) {
+      ttsNativeStopRef.current = stopNativeTts();
+    } else if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
     }
     setIsTtsPlaying(false);
     setIsTtsActive(false);
+    setTtsError("");
   }, []);
 
   const turnPage = useCallback(
@@ -4595,48 +4716,150 @@ function Reader({
   );
 
   const startTtsForCurrentPage = useCallback(() => {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+    const isNativeTts = Capacitor.isNativePlatform();
+    if (
+      !isNativeTts &&
+      (typeof window === "undefined" ||
+        !("speechSynthesis" in window) ||
+        typeof SpeechSynthesisUtterance === "undefined")
+    ) {
       alert("Text-to-speech audio narration is not supported in this browser.");
       return;
     }
-    window.speechSynthesis.cancel();
-    const textToRead = chapter?.paragraphs?.join(" ") || chapter?.lead || activeDoc.title;
-    if (!textToRead.trim()) return;
+    const generation = ++ttsGenerationRef.current;
+    ttsPendingPdfPageRef.current = null;
+    if (!isNativeTts) window.speechSynthesis.cancel();
+    setTtsError("");
 
-    const utterance = new SpeechSynthesisUtterance(textToRead);
-    utterance.rate = ttsSpeed;
-    utterance.onend = () => {
+    if (isPdf && pdfViewMode === "canvas" && pdfPageText?.pageNumber !== currentPageNumber) {
+      ttsPendingPdfPageRef.current = currentPageNumber;
+      if (isNativeTts) ttsNativeStopRef.current = stopNativeTts();
+      setIsTtsActive(true);
+      setIsTtsPlaying(true);
+      return;
+    }
+
+    if (isPdf && pdfViewMode === "canvas" && pdfPageText?.error) {
+      if (isNativeTts) ttsNativeStopRef.current = stopNativeTts();
+      setIsTtsActive(true);
+      setIsTtsPlaying(false);
+      setTtsError(`Unable to read PDF page ${currentPageNumber}: ${pdfPageText.error}`);
+      return;
+    }
+
+    const textToRead =
+      isPdf && pdfViewMode === "canvas"
+        ? pdfPageText?.text || ""
+        : getChapterSpeechText(chapter);
+    if (!textToRead) {
+      if (isNativeTts) ttsNativeStopRef.current = stopNativeTts();
       if (safeChapterIndex < totalSections - 1) {
+        setIsTtsActive(true);
+        setIsTtsPlaying(true);
         turnPage(1);
       } else {
+        setIsTtsActive(true);
+        setIsTtsPlaying(false);
+        setTtsError("No readable text was found on the remaining document pages.");
+      }
+      return;
+    }
+
+    const resume =
+      isNativeTts && ttsNativeResumeRef.current?.pageNumber === currentPageNumber
+        ? ttsNativeResumeRef.current
+        : null;
+    const chunks = resume?.chunks ?? splitSpeechText(textToRead);
+    const firstChunkIndex = resume?.chunkIndex ?? 0;
+    ttsNativeResumeRef.current = null;
+    const advanceAfterChunk = (chunkIndex: number) => {
+      if (generation !== ttsGenerationRef.current) return;
+      if (chunkIndex < chunks.length - 1) {
+        speakChunk(chunkIndex + 1);
+      } else if (safeChapterIndex < totalSections - 1) {
+        ttsNativeProgressRef.current = null;
+        turnPage(1);
+      } else {
+        ttsNativeProgressRef.current = null;
         setIsTtsPlaying(false);
         setIsTtsActive(false);
       }
     };
-    utterance.onerror = () => {
-      setIsTtsPlaying(false);
+    const speakChunk = (chunkIndex: number) => {
+      if (generation !== ttsGenerationRef.current) return;
+      if (isNativeTts) {
+        ttsNativeProgressRef.current = {
+          pageNumber: currentPageNumber,
+          chunks,
+          chunkIndex,
+        };
+        void ttsNativeStopRef.current
+          .then(() =>
+            TextToSpeech.speak({
+              text: chunks[chunkIndex],
+              lang: activeDoc.language || "en-US",
+              rate: ttsSpeed,
+              queueStrategy: QueueStrategy.Flush,
+            }),
+          )
+          .then(() => advanceAfterChunk(chunkIndex))
+          .catch((error: unknown) => {
+            if (generation !== ttsGenerationRef.current) return;
+            ttsNativeProgressRef.current = null;
+            setIsTtsPlaying(false);
+            setTtsError(
+              `Narration stopped: ${error instanceof Error ? error.message : "The device speech engine could not start."}`,
+            );
+          });
+        return;
+      }
+      const utterance = new SpeechSynthesisUtterance(chunks[chunkIndex]);
+      utterance.rate = ttsSpeed;
+      utterance.onend = () => advanceAfterChunk(chunkIndex);
+      utterance.onerror = (event) => {
+        if (generation !== ttsGenerationRef.current) return;
+        setIsTtsPlaying(false);
+        setTtsError(`Narration stopped: ${event.error}.`);
+      };
+      window.speechSynthesis.speak(utterance);
     };
 
-    window.speechSynthesis.speak(utterance);
     setIsTtsActive(true);
     setIsTtsPlaying(true);
     triggerHaptic();
+    speakChunk(firstChunkIndex);
   }, [
+    activeDoc.language,
     chapter,
-    activeDoc.title,
-    ttsSpeed,
+    currentPageNumber,
+    isPdf,
+    pdfPageText,
+    pdfViewMode,
     safeChapterIndex,
     totalSections,
+    ttsSpeed,
     turnPage,
     triggerHaptic,
   ]);
 
   const toggleTtsPlayPause = useCallback(() => {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    const isNativeTts = Capacitor.isNativePlatform();
     if (isTtsPlaying) {
-      window.speechSynthesis.pause();
+      if (isNativeTts) {
+        ttsGenerationRef.current += 1;
+        ttsPendingPdfPageRef.current = null;
+        ttsNativeResumeRef.current =
+          ttsNativeProgressRef.current?.pageNumber === currentPageNumber
+            ? ttsNativeProgressRef.current
+            : null;
+        ttsNativeStopRef.current = stopNativeTts();
+      } else if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.pause();
+      }
       setIsTtsPlaying(false);
-    } else {
+    } else if (isNativeTts) {
+      startTtsForCurrentPage();
+    } else if (typeof window !== "undefined" && "speechSynthesis" in window) {
       if (window.speechSynthesis.paused) {
         window.speechSynthesis.resume();
         setIsTtsPlaying(true);
@@ -4645,17 +4868,40 @@ function Reader({
       }
     }
     triggerHaptic();
-  }, [isTtsPlaying, startTtsForCurrentPage, triggerHaptic]);
+  }, [currentPageNumber, isTtsPlaying, startTtsForCurrentPage, triggerHaptic]);
 
   useEffect(() => {
-    if (isTtsActive && isTtsPlaying) {
-      startTtsForCurrentPage();
-    }
+    if (
+      !isTtsActive ||
+      !isTtsPlaying ||
+      !isPdf ||
+      pdfViewMode !== "canvas" ||
+      ttsPendingPdfPageRef.current !== currentPageNumber ||
+      pdfPageText?.pageNumber !== currentPageNumber
+    )
+      return;
+    ttsPendingPdfPageRef.current = null;
+    startTtsForCurrentPage();
+  }, [
+    currentPageNumber,
+    isPdf,
+    isTtsActive,
+    isTtsPlaying,
+    pdfPageText,
+    pdfViewMode,
+    startTtsForCurrentPage,
+  ]);
+
+  useEffect(() => {
+    if (isTtsActive && isTtsPlaying) startTtsForCurrentPage();
   }, [safeChapterIndex]);
 
   useEffect(() => {
     return () => {
-      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      ttsGenerationRef.current += 1;
+      if (Capacitor.isNativePlatform()) {
+        ttsNativeStopRef.current = stopNativeTts();
+      } else if (typeof window !== "undefined" && "speechSynthesis" in window) {
         window.speechSynthesis.cancel();
       }
     };
@@ -4839,6 +5085,19 @@ function Reader({
 
   useEffect(() => {
     const key = `clio_reader_preferences_${activeDoc.id}`;
+    setPdfPageText(null);
+    ttsGenerationRef.current += 1;
+    ttsPendingPdfPageRef.current = null;
+    ttsNativeProgressRef.current = null;
+    ttsNativeResumeRef.current = null;
+    if (Capacitor.isNativePlatform()) {
+      ttsNativeStopRef.current = stopNativeTts();
+    } else if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    setIsTtsActive(false);
+    setIsTtsPlaying(false);
+    setTtsError("");
     setLoadedPreferenceKey("");
     setReaderFont(localStorage.getItem("clio_reader_font") || "Georgia");
     const savedFontSize = Number(localStorage.getItem("clio_reader_font_size"));
@@ -5889,6 +6148,7 @@ function Reader({
               token={token}
               pageRef={pdfPageRef}
               onPageCount={updatePdfPageCount}
+              onPageText={updatePdfPageText}
               pageNumber={safeChapterIndex + 1}
               zoom={pdfZoom}
               fallbackChapters={chapters}
@@ -6093,6 +6353,11 @@ function Reader({
             {isTtsPlaying ? <Pause size={14} /> : <Play size={14} />}
           </button>
           <span>Page {currentPageNumber}</span>
+          {ttsError && (
+            <span className="reader-tts-error" role="status">
+              {ttsError}
+            </span>
+          )}
           <button
             className="reader-tts-speed-badge"
             onClick={() => {
@@ -6760,9 +7025,7 @@ function ConverterPage({
       const converted = new globalThis.File([output], downloadName, {
         type: output.type || "application/octet-stream",
       });
-      await saveDownloadedFile(output, downloadName);
       await onConversionComplete(converted, text, title);
-      setDownloadMessage("Saved to your library and opened in the reader.");
     } catch (conversionError) {
       setError(
         conversionError instanceof Error
@@ -8878,7 +9141,7 @@ function StudyPage({
   const [showAnswers, setShowAnswers] = useState<Record<string, boolean>>({});
 
   const refresh = async () => {
-    if (!token) return;
+    if (!token || token.startsWith("local-token-")) return;
     try {
       setCards(await apiFetch("/study/flashcards", {}, token));
     } catch (e) {
@@ -11607,39 +11870,18 @@ function App() {
         throw new Error("The converted file contains no readable text.");
       }
 
-      let backendId: string | null = null;
-      let backendCreatedAt: string | undefined;
-      let finalTitle = title || file.name;
-      let finalAuthor = "Converted by CLIO";
-
-      if (token) {
-        const formData = new FormData();
-        formData.append("file", file);
-        formData.append("title", finalTitle);
-        formData.append("author", finalAuthor);
-        const uploaded = await apiFetch(
-          "/library/upload",
-          { method: "POST", body: formData },
-          token,
-        );
-        backendId = uploaded.id || uploaded._id || null;
-        backendCreatedAt = uploaded.created_at;
-        if (uploaded.title) finalTitle = uploaded.title;
-        if (uploaded.author && uploaded.author !== "Unknown Author") finalAuthor = uploaded.author;
-      }
-
       const extension = file.name.split(".").pop()?.toUpperCase() || "FILE";
       const newDoc: LibraryItem = {
-        id: backendId || `local-${Date.now()}`,
-        title: finalTitle,
-        author: finalAuthor,
+        id: `local-${Date.now()}`,
+        title: title || file.name,
+        author: "Converted by CLIO",
         type: extension,
         progress: 0,
         tone: toneForType(extension),
-        mark: finalTitle.slice(0, 10).toUpperCase(),
+        mark: (title || file.name).slice(0, 10).toUpperCase(),
         fileSize: formatBytes(file.size),
         uploadedAt: "Just now",
-        created_at: backendCreatedAt || new Date().toISOString(),
+        created_at: new Date().toISOString(),
         chapters,
         content: text,
       };
@@ -11655,7 +11897,69 @@ function App() {
       });
       setActiveBook(newDoc);
       setReader(true);
-      showToast(`✓ Saved "${finalTitle}" to your library`);
+      showToast(`✓ Opened "${newDoc.title}" in the reader`);
+
+      void saveDownloadedFile(file, file.name).catch((error: unknown) => {
+        console.error("Unable to save the converted file to Downloads:", error);
+        showToast("The file opened in the reader, but its Downloads copy could not be saved.");
+      });
+
+      if (!token) return;
+
+      const formData = new FormData();
+      formData.append("file", file);
+      formData.append("title", newDoc.title);
+      formData.append("author", newDoc.author);
+
+      try {
+        const uploaded = await apiFetch("/library/upload", { method: "POST", body: formData }, token);
+        const backendId = uploaded.id || uploaded._id || newDoc.id;
+        if (extension === "PDF" && backendId !== newDoc.id) {
+          await saveLocalPdf(backendId, file);
+        }
+        const syncedDoc: LibraryItem = {
+          ...newDoc,
+          id: backendId,
+          title: uploaded.title || newDoc.title,
+          author:
+            uploaded.author && uploaded.author !== "Unknown Author"
+              ? uploaded.author
+              : newDoc.author,
+          created_at: uploaded.created_at || newDoc.created_at,
+        };
+        if (backendId !== newDoc.id) {
+          try {
+            for (const prefix of [
+              "clio_reading_position_",
+              "clio_bookmarks_",
+              "clio_reader_preferences_",
+            ]) {
+              const localKey = `${prefix}${newDoc.id}`;
+              const backendKey = `${prefix}${backendId}`;
+              const savedValue = localStorage.getItem(localKey);
+              if (savedValue !== null && localStorage.getItem(backendKey) === null) {
+                localStorage.setItem(backendKey, savedValue);
+              }
+            }
+          } catch (error) {
+            console.error("Unable to migrate reader preferences after cloud sync:", error);
+          }
+        }
+        setItems((previous) => {
+          const updated = [
+            syncedDoc,
+            ...previous.filter((item) => item.id !== newDoc.id && item.id !== backendId),
+          ];
+          persistLocalLibrary(updated);
+          return updated;
+        });
+        setActiveBook((current) => (current?.id === newDoc.id ? syncedDoc : current));
+      } catch (error) {
+        console.error("Unable to sync the converted file to the cloud library:", error);
+        showToast(
+          `The file opened locally, but cloud sync failed: ${error instanceof Error ? error.message : "Please try again later."}`,
+        );
+      }
     },
     [persistLocalLibrary, showToast, token],
   );

@@ -72,65 +72,151 @@ interface CitationCheckerPageProps {
   onSignIn?: () => void;
 }
 
+function normalizeCitationField(value: string): string {
+  return value
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function citationTitleSimilarity(referenceTitle: string, candidateTitle: string): number {
+  const referenceWords = normalizeCitationField(referenceTitle).split(/\s+/).filter(Boolean);
+  const candidateWords = normalizeCitationField(candidateTitle).split(/\s+/).filter(Boolean);
+  if (!referenceWords.length || !candidateWords.length) return 0;
+  const candidateSet = new Set(candidateWords);
+  const sharedWords = referenceWords.filter((word) => candidateSet.has(word)).length;
+  return (2 * sharedWords) / (referenceWords.length + candidateWords.length);
+}
+
+function authorFamilyName(author: string): string {
+  const parts = author.trim().split(",");
+  const familyName =
+    parts.length > 1 ? parts[0] : author.trim().split(/\s+/).filter(Boolean).pop() || "";
+  return normalizeCitationField(familyName);
+}
+
 async function verifySingleReferenceCrossref(ref: Reference): Promise<Reference> {
-  const queryTitle = ref.title.replace(/^Reference \d+$/, "").trim() || ref.rawText.slice(0, 120);
+  const queryTitle = ref.title.replace(/^Reference \d+$/i, "").trim();
   if (!queryTitle || queryTitle.length < 5) {
-    return ref;
+    return {
+      ...ref,
+      status: "unverified",
+      confidenceScore: 0,
+      mismatches: ["There is not enough title information to search Crossref."],
+    };
   }
 
-  try {
-    const res = await fetch(
-      `https://api.crossref.org/works?query.title=${encodeURIComponent(queryTitle)}&rows=1`
-    );
-    if (!res.ok) return ref;
+  const unverified = (message: string): Reference => ({
+    ...ref,
+    status: "unverified",
+    confidenceScore: 0,
+    databaseMatch: "Crossref DOI Registry",
+    mismatches: [message],
+  });
+  const controller = new AbortController();
+  const timeout = globalThis.setTimeout(() => controller.abort(), 10000);
 
-    const data = await res.json();
-    const item = data?.message?.items?.[0];
-    if (!item) {
+  try {
+    const params = new URLSearchParams({ "query.title": queryTitle, rows: "5" });
+    const res = await fetch(
+      `https://api.crossref.org/works?${params.toString()}`,
+      { signal: controller.signal },
+    );
+    if (!res.ok) return unverified(`Crossref returned HTTP ${res.status}; metadata was not verified.`);
+
+    const data = (await res.json()) as {
+      message?: {
+        items?: Array<{
+          title?: string[];
+          published?: { "date-parts"?: Array<Array<number | string>> };
+          "published-print"?: { "date-parts"?: Array<Array<number | string>> };
+          "published-online"?: { "date-parts"?: Array<Array<number | string>> };
+          created?: { "date-parts"?: Array<Array<number | string>> };
+          author?: Array<{ given?: string; family?: string }>;
+          "container-title"?: string[];
+          publisher?: string;
+          DOI?: string;
+        }>;
+      };
+    };
+    const candidates = Array.isArray(data?.message?.items) ? data.message.items : [];
+    if (!candidates.length) {
       return {
         ...ref,
         status: "missing" as const,
-        confidenceScore: 30,
+        confidenceScore: 0,
         databaseMatch: "Crossref DOI Registry",
-        mismatches: ["No matching publication record found in Crossref index."],
+        mismatches: ["No Crossref record matched this reference title."],
       };
     }
 
-    const matchedTitle = item.title?.[0] || ref.title;
-    const matchedYear =
-      item.published?.["date-parts"]?.[0]?.[0] ||
-      item.created?.["date-parts"]?.[0]?.[0] ||
-      null;
-    const matchedAuthors = (item.author || [])
-      .map((a: any) => `${a.given || ""} ${a.family || ""}`.trim())
+    const bestMatch = candidates
+      .map((item) => ({
+        item,
+        title: item.title?.find((value) => typeof value === "string") || "",
+      }))
+      .map((candidate) => ({
+        ...candidate,
+        similarity: citationTitleSimilarity(queryTitle, candidate.title),
+      }))
+      .sort((left, right) => right.similarity - left.similarity)[0];
+    if (!bestMatch?.title) {
+      return unverified("Crossref returned records without usable titles.");
+    }
+
+    const item = bestMatch.item;
+    const matchedTitle = bestMatch.title;
+    const matchedYearValue =
+      item["published-print"]?.["date-parts"]?.[0]?.[0] ??
+      item["published-online"]?.["date-parts"]?.[0]?.[0] ??
+      item.published?.["date-parts"]?.[0]?.[0] ??
+      item.created?.["date-parts"]?.[0]?.[0];
+    const parsedYear = Number(matchedYearValue);
+    const matchedYear = Number.isInteger(parsedYear) && parsedYear > 0 ? parsedYear : null;
+    const matchedAuthors = (Array.isArray(item.author) ? item.author : [])
+      .map((author) => `${author.given || ""} ${author.family || ""}`.trim())
       .filter(Boolean);
     const matchedVenue = item["container-title"]?.[0] || item.publisher || ref.venue;
     const doi = item.DOI ? `https://doi.org/${item.DOI}` : undefined;
 
     const mismatches: string[] = [];
-    let isYearMismatch = false;
+    if (bestMatch.similarity < 0.95) {
+      mismatches.push("Title differs from the closest Crossref record.");
+    }
 
     if (ref.year && matchedYear && Math.abs(ref.year - matchedYear) > 1) {
       mismatches.push(`Year discrepancy: Paper lists (${ref.year}), Crossref has (${matchedYear})`);
-      isYearMismatch = true;
     }
 
-    const firstAuthor = ref.authors[0] ? ref.authors[0].toLowerCase() : "";
-    let isAuthorMismatch = false;
-    if (firstAuthor && matchedAuthors.length > 0) {
-      const match = matchedAuthors.some((ma) => ma.toLowerCase().includes(firstAuthor));
-      if (!match) {
-        mismatches.push(`Author discrepancy: Paper lists "${ref.authors[0]}", Crossref lists "${matchedAuthors[0]}"`);
-        isAuthorMismatch = true;
-      }
+    const referenceFamilyName = ref.authors[0] ? authorFamilyName(ref.authors[0]) : "";
+    const matchedFamilyName = item.author?.[0]?.family
+      ? authorFamilyName(item.author[0].family)
+      : "";
+    if (referenceFamilyName && matchedFamilyName && referenceFamilyName !== matchedFamilyName) {
+      mismatches.push(
+        `Author discrepancy: Paper lists "${ref.authors[0]}", Crossref lists "${matchedAuthors[0]}"`,
+      );
     }
 
-    const isMatch = mismatches.length === 0;
-    const status: Reference["status"] = isMatch ? "verified" : "metadata_mismatch";
-    const confidenceScore = isMatch ? 98 : 75;
+    if (bestMatch.similarity < 0.75) {
+      return {
+        ...ref,
+        status: "unverified",
+        confidenceScore: Math.round(bestMatch.similarity * 100),
+        databaseMatch: "Crossref DOI Registry",
+        mismatches: ["The closest Crossref result is not a confident title match."],
+      };
+    }
+
+    const status: Reference["status"] =
+      mismatches.length === 0 ? "verified" : "metadata_mismatch";
+    const confidenceScore = Math.round(bestMatch.similarity * 100);
 
     const firstAuthorName = (matchedAuthors[0] || "ref").split(" ").pop() || "ref";
-    const citeKey = `${firstAuthorName.toLowerCase()}${matchedYear || 2026}`;
+    const citeKey = `${firstAuthorName.toLowerCase()}${matchedYear || ""}`;
     const correctedBibtex = `@article{${citeKey.replace(/[^a-zA-Z0-9]/g, "")},\n  title     = {${matchedTitle}},\n  author    = {${matchedAuthors.join(" and ") || "Unknown"}},\n  journal   = {${matchedVenue}},\n  year      = {${matchedYear || ""}},\n  doi       = {${item.DOI || ""}}\n}`;
 
     const correctedText = `${matchedAuthors.join(", ")} (${matchedYear || "n.d."}). ${matchedTitle}. ${matchedVenue}.${doi ? ` ${doi}` : ""}`;
@@ -150,7 +236,13 @@ async function verifySingleReferenceCrossref(ref: Reference): Promise<Reference>
       correctedText,
     };
   } catch {
-    return ref;
+    return unverified(
+      controller.signal.aborted
+        ? "Crossref took too long to respond; metadata was not verified."
+        : "Crossref could not be reached; metadata was not verified.",
+    );
+  } finally {
+    globalThis.clearTimeout(timeout);
   }
 }
 
@@ -226,8 +318,20 @@ export function CitationCheckerPage({ token, user, apiFetch, onSignIn }: Citatio
         );
       } else {
         const verifiableReferences = extractedReferences.filter(
-          (reference) => !/^Reference \d+$/.test(reference.title),
+          (reference) =>           !/^Reference \d+$/i.test(reference.title),
         );
+        const verifyDirectly = async () => {
+          const directResults = await Promise.all(
+            verifiableReferences
+              .slice(0, 30)
+              .map((reference) => verifySingleReferenceCrossref(reference)),
+          );
+          const resultById = new Map(directResults.map((result) => [result.id, result]));
+          setReferences(
+            extractedReferences.map((reference) => resultById.get(reference.id) || reference),
+          );
+          return directResults.length;
+        };
 
         if (apiFetch && token && !token.startsWith("local-token-") && verifiableReferences.length) {
           setIsVerifying(true);
@@ -286,35 +390,34 @@ export function CitationCheckerPage({ token, user, apiFetch, onSignIn }: Citatio
             });
             setReferences(updatedReferences);
             setAuditMessage(
-              `Extracted ${extractedReferences.length} references and checked ${verification.results.length} against Crossref.`,
+              `Extracted ${extractedReferences.length} references; Crossref checked ${verification.results.length} of ${verifiableReferences.length} title-bearing entries. Review unverified and mismatched entries manually.`,
             );
-          } catch {
-            setIsVerifying(true);
-            const verifiedDirectly = await Promise.all(
-              extractedReferences.slice(0, 30).map((ref) => verifySingleReferenceCrossref(ref))
-            );
-            setReferences(verifiedDirectly);
+          } catch (error) {
+            const checked = await verifyDirectly();
             setAuditMessage(
-              `Extracted ${extractedReferences.length} references and verified metadata against Crossref DOI Registry.`,
+              `Account verification failed (${getErrorMessage(error, "backend unavailable")}); checked ${checked} of ${verifiableReferences.length} title-bearing entries directly with Crossref. Review unverified and mismatched entries manually.`,
+            );
+          } finally {
+            setIsVerifying(false);
+          }
+        } else if (verifiableReferences.length) {
+          setIsVerifying(true);
+          try {
+            const checked = await verifyDirectly();
+            setAuditMessage(
+              `Extracted ${extractedReferences.length} references; Crossref checked ${checked} of ${verifiableReferences.length} title-bearing entries. Review unverified and mismatched entries manually.`,
+            );
+          } catch (error) {
+            setAuditMessage(
+              `Extracted ${extractedReferences.length} references, but Crossref checks could not complete: ${getErrorMessage(error, "Please try again.")}`,
             );
           } finally {
             setIsVerifying(false);
           }
         } else {
-          setIsVerifying(true);
-          try {
-            const verifiedDirectly = await Promise.all(
-              extractedReferences.slice(0, 30).map((ref) => verifySingleReferenceCrossref(ref))
-            );
-            setReferences(verifiedDirectly);
-            setAuditMessage(
-              `Extracted ${extractedReferences.length} references and verified metadata against Crossref DOI Registry.`,
-            );
-          } catch {
-            setAuditMessage(`Extracted ${extractedReferences.length} references.`);
-          } finally {
-            setIsVerifying(false);
-          }
+          setAuditMessage(
+            "References were extracted, but there is not enough title information to verify them with Crossref.",
+          );
         }
       }
       setActiveTab("audit");
@@ -606,7 +709,9 @@ export function CitationCheckerPage({ token, user, apiFetch, onSignIn }: Citatio
                   {ref.correctedText && (
                     <div className="p-3.5 rounded-xl bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 space-y-1">
                       <div className="font-semibold text-neutral-900 dark:text-neutral-100 flex items-center justify-between">
-                        <span>Verified Citation Entry:</span>
+                        <span>
+                          {ref.status === "verified" ? "Verified Citation Entry:" : "Suggested Entry:"}
+                        </span>
                         <button
                           onClick={() => handleCopy(ref.correctedText!, ref.id)}
                           className="text-neutral-600 dark:text-neutral-400 hover:text-black dark:hover:text-white flex items-center gap-1 text-[11px]"
